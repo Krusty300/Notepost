@@ -1,0 +1,410 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  color-scheme: light;
+  --radius: 0.625rem;
+
+  --background: oklch(0.985 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.5 0.2 27);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+
+  /* Notes brand tokens */
+  --surface-accent: #007d66;
+  --surface-accent-foreground: oklch(0.985 0 0);
+  --surface-ink: oklch(0.18 0.02 175);
+  --canvas: oklch(0.965 0.008 175);
+  --paper-grid: oklch(0.8 0.04 175 / 0.45);
+  --surface-shadow: oklch(0 0 0 / 0.08);
+}
+
+.dark {
+  color-scheme: dark;
+  --background: oklch(0.16 0.012 175);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0.014 175);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0.014 175);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.2 0 0);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+
+  --surface-accent: oklch(0.75 0.12 170);
+  --surface-accent-foreground: oklch(0.16 0.02 175);
+  --surface-ink: oklch(0.92 0.01 175);
+  --canvas: oklch(0.205 0.01 175);
+  --paper-grid: oklch(0.65 0.07 175 / 0.3);
+  --surface-shadow: oklch(0 0 0 / 0.45);
+}
+
+/* Accent choices. The default teal tokens live in :root and .dark above. */
+:root[data-accent="emerald"] {
+  --surface-accent: #047857;
+  --ring: var(--surface-accent);
+}
+:root[data-accent="cyan"] {
+  --surface-accent: #0e7490;
+  --ring: var(--surface-accent);
+}
+:root[data-accent="amber"] {
+  --surface-accent: #a16207;
+  --ring: var(--surface-accent);
+}
+:root[data-accent="rose"] {
+  --surface-accent: #be123c;
+  --ring: var(--surface-accent);
+}
+
+.dark[data-accent="emerald"] {
+  --surface-accent: oklch(0.76 0.14 150);
+  --ring: var(--surface-accent);
+}
+.dark[data-accent="cyan"] {
+  --surface-accent: oklch(0.78 0.12 205);
+  --ring: var(--surface-accent);
+}
+.dark[data-accent="amber"] {
+  --surface-accent: oklch(0.8 0.15 75);
+  --ring: var(--surface-accent);
+}
+.dark[data-accent="rose"] {
+  --surface-accent: oklch(0.78 0.15 5);
+  --ring: var(--surface-accent);
+}
+
+/* High contrast keeps the selected accent but maximizes neutral separation. */
+html[data-contrast="high"] {
+  --background: oklch(1 0 0);
+  --foreground: oklch(0 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0 0 0);
+  --primary: oklch(0 0 0);
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.94 0 0);
+  --secondary-foreground: oklch(0 0 0);
+  --muted: oklch(0.94 0 0);
+  --muted-foreground: oklch(0.32 0 0);
+  --accent: oklch(0.94 0 0);
+  --accent-foreground: oklch(0 0 0);
+  --border: oklch(0 0 0);
+  --input: oklch(0 0 0);
+  --ring: oklch(0 0 0);
+  --destructive: oklch(0 0 0);
+  --destructive-foreground: oklch(1 0 0);
+  --surface-ink: oklch(0 0 0);
+  --canvas: oklch(1 0 0);
+  --paper-grid: oklch(0.75 0 0 / 0.7);
+  --surface-shadow: oklch(0 0 0 / 0.25);
+}
+
+html.dark[data-contrast="high"] {
+  --background: oklch(0 0 0);
+  --foreground: oklch(1 0 0);
+  --card: oklch(0.08 0 0);
+  --card-foreground: oklch(1 0 0);
+  --popover: oklch(0.08 0 0);
+  --popover-foreground: oklch(1 0 0);
+  --primary: oklch(1 0 0);
+  --primary-foreground: oklch(0 0 0);
+  --secondary: oklch(0.18 0 0);
+  --secondary-foreground: oklch(1 0 0);
+  --muted: oklch(0.18 0 0);
+  --muted-foreground: oklch(0.85 0 0);
+  --accent: oklch(0.18 0 0);
+  --accent-foreground: oklch(1 0 0);
+  --border: oklch(1 0 0);
+  --input: oklch(1 0 0);
+  --ring: oklch(1 0 0);
+  --destructive: oklch(1 0 0);
+  --destructive-foreground: oklch(0 0 0);
+  --surface-accent-foreground: oklch(0 0 0);
+  --surface-ink: oklch(1 0 0);
+  --canvas: oklch(0 0 0);
+  --paper-grid: oklch(1 0 0 / 0.18);
+  --surface-shadow: oklch(0 0 0 / 0.8);
+}
+
+@theme inline {
+  --font-sans: var(--font-bricolage), ui-sans-serif, system-ui, sans-serif;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-surface-accent: var(--surface-accent);
+  --color-surface-accent-foreground: var(--surface-accent-foreground);
+  --color-surface-ink: var(--surface-ink);
+  --color-canvas: var(--canvas);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    @apply antialiased;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+
+  ::selection {
+    background-color: color-mix(in oklch, var(--surface-accent) 28%, transparent);
+  }
+}
+
+@layer utilities {
+  .surface-shadow {
+    box-shadow:
+      0 1px 2px var(--surface-shadow),
+      0 8px 30px var(--surface-shadow);
+  }
+
+  .notes-paper {
+    background-color: var(--canvas);
+    background-image: radial-gradient(var(--paper-grid) 1px, transparent 1px);
+    background-size: 22px 22px;
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+}
+
+@keyframes note-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes note-preview-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@layer utilities {
+  .note-toast-enter {
+    animation: note-toast-in 180ms ease-out both;
+  }
+
+  .note-preview-enter {
+    animation: note-preview-in 140ms ease-out both;
+  }
+}
+
+@layer components {
+  .markdown-preview {
+    color: var(--card-foreground);
+    font-size: 0.875rem;
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+  }
+
+  .markdown-preview > * + * {
+    margin-top: 0.75rem;
+  }
+
+  .markdown-preview h1,
+  .markdown-preview h2,
+  .markdown-preview h3,
+  .markdown-preview h4 {
+    font-weight: 700;
+    line-height: 1.25;
+  }
+
+  .markdown-preview h1 {
+    font-size: 1.5rem;
+  }
+
+  .markdown-preview h2 {
+    font-size: 1.25rem;
+  }
+
+  .markdown-preview h3 {
+    font-size: 1.1rem;
+  }
+
+  .markdown-preview h4 {
+    font-size: 1rem;
+  }
+
+  .markdown-preview a {
+    color: var(--surface-accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .markdown-preview ul,
+  .markdown-preview ol {
+    padding-left: 1.4rem;
+  }
+
+  .markdown-preview ul {
+    list-style: disc;
+  }
+
+  .markdown-preview ol {
+    list-style: decimal;
+  }
+
+  .markdown-preview li.task-list-item {
+    list-style: none;
+    margin-left: -1.4rem;
+  }
+
+  .markdown-preview input[type="checkbox"] {
+    accent-color: var(--surface-accent);
+    margin-right: 0.4rem;
+  }
+
+  .markdown-preview blockquote {
+    border-left: 3px solid var(--surface-accent);
+    padding-left: 0.85rem;
+    color: var(--muted-foreground);
+  }
+
+  .markdown-preview :not(pre) > code {
+    border-radius: 0.25rem;
+    background: var(--muted);
+    padding: 0.1rem 0.3rem;
+    font-size: 0.85em;
+  }
+
+  .markdown-preview pre {
+    overflow-x: auto;
+    border-radius: 0.5rem;
+    background: var(--muted);
+    padding: 0.75rem;
+    font-size: 0.8rem;
+  }
+
+  .markdown-preview code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  .markdown-preview table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+  }
+
+  .markdown-preview th,
+  .markdown-preview td {
+    border: 1px solid var(--border);
+    padding: 0.35rem 0.5rem;
+    text-align: left;
+  }
+
+  .markdown-preview th {
+    background: var(--muted);
+    font-weight: 600;
+  }
+
+  .markdown-preview img {
+    display: block;
+    max-width: 100%;
+    max-height: 26rem;
+    margin: 0.75rem auto;
+    border-radius: 0.75rem;
+    object-fit: contain;
+    box-shadow: 0 1px 2px var(--surface-shadow);
+  }
+
+  .markdown-preview hr {
+    border-color: var(--border);
+  }
+
+  .note-editor,
+  .note-editor input,
+  .note-editor textarea,
+  .note-editor button,
+  .note-editor kbd,
+  .note-editor .markdown-preview,
+  .note-editor .markdown-preview code,
+  .note-editor .markdown-preview pre {
+    font-family: var(--font-sans);
+  }
+
+  .note-editor ::placeholder {
+    font-family: inherit;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

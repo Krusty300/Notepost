@@ -1,0 +1,2208 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Image from "next/image";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  BookOpenIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  EllipsisIcon,
+  ImagePlusIcon,
+  PencilIcon,
+  PinIcon,
+  PlusIcon,
+  SearchIcon,
+  SettingsIcon,
+  TagsIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
+
+import { AppearanceControls } from "@/components/appearance-controls";
+import { MarkdownPreview } from "@/components/markdown-preview";
+import { NoteCardActions } from "@/components/note-card-actions";
+import { NotePreview } from "@/components/note-preview";
+import { ShortcutsHelp } from "@/components/shortcuts-help";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
+import { Textarea } from "@/components/ui/textarea";
+import { signOut } from "@/lib/auth-client";
+import {
+  ALLOWED_IMAGE_TYPES,
+  MAX_IMAGE_BYTES,
+  extractImageIds,
+  imageUrl,
+  stripImageReferences,
+  type NoteImageMeta,
+} from "@/lib/images-shared";
+import {
+  NOTES_DRAFT_KEY,
+  countWords,
+  formatRelativeDate,
+  type BulkAction,
+  type BulkNotesResponse,
+  type Note,
+  type NoteSort,
+  type NotesPageResponse,
+} from "@/lib/notes-shared";
+import { cn } from "@/lib/utils";
+import { useFocusTrap } from "@/lib/use-focus-trap";
+
+type NotesAppProps = {
+  user: {
+    name?: string | null;
+    email?: string | null;
+  };
+  initialNotes: Note[];
+  initialTags: string[];
+  initialNextCursor: string | null;
+};
+
+type FormState = {
+  title: string;
+  content: string;
+  tags: string;
+};
+
+type Draft = FormState & {
+  editingId: string | null;
+};
+
+type Toast = {
+  message: string;
+  actionLabel?: string;
+  onAction?: () => void;
+};
+
+type EditorMode = "write" | "preview" | "split";
+
+type SelectedNoteSnapshot = {
+  note: Note;
+  index: number;
+};
+
+type FetchPageOptions = {
+  cursor?: string | null;
+  append?: boolean;
+  signal?: AbortSignal;
+};
+
+const DELETE_DELAY_MS = 6000;
+const TOAST_DURATION_MS = 5500;
+const SEARCH_DEBOUNCE_MS = 300;
+const INITIAL_QUERY_KEY = "pinned|0||";
+
+const emptyForm: FormState = { title: "", content: "", tags: "" };
+
+function parseTags(value: string) {
+  return Array.from(
+    new Set(
+      value
+        .split(",")
+        .map((tag) => tag.trim().replace(/^#+/, "").trim())
+        .filter(Boolean),
+    ),
+  ).slice(0, 10);
+}
+
+function sortNotes(notes: Note[], mode: NoteSort) {
+  const sorted = [...notes];
+
+  switch (mode) {
+    case "updated":
+      return sorted.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    case "created":
+      return sorted.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    case "title":
+      return sorted.sort((a, b) =>
+        a.title.localeCompare(b.title, undefined, { sensitivity: "base" }),
+      );
+    case "pinned":
+    default:
+      return sorted.sort(
+        (a, b) =>
+          Number(b.pinned) - Number(a.pinned) ||
+          b.updatedAt.localeCompare(a.updatedAt),
+      );
+  }
+}
+
+function mergeNotes(current: Note[], incoming: Note[], mode: NoteSort) {
+  const byId = new Map(current.map((note) => [note.id, note]));
+  for (const note of incoming) {
+    byId.set(note.id, note);
+  }
+  return sortNotes(Array.from(byId.values()), mode);
+}
+
+function restoreSnapshots(
+  current: Note[],
+  snapshots: SelectedNoteSnapshot[],
+  mode: NoteSort,
+) {
+  const existing = new Set(current.map((note) => note.id));
+  const restored = [...current];
+
+  for (const { note, index } of [...snapshots].sort(
+    (a, b) => a.index - b.index,
+  )) {
+    if (!existing.has(note.id)) {
+      restored.splice(Math.min(index, restored.length), 0, note);
+      existing.add(note.id);
+    }
+  }
+
+  return sortNotes(restored, mode);
+}
+
+export function NotesApp({
+  user,
+  initialNotes,
+  initialTags,
+  initialNextCursor,
+}: NotesAppProps) {
+  const router = useRouter();
+  const [notes, setNotes] = useState<Note[]>(initialNotes);
+  const [availableTags, setAvailableTags] = useState<string[]>(initialTags);
+  const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
+  const [form, setForm] = useState<FormState>(emptyForm);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [activeTags, setActiveTags] = useState<string[]>([]);
+  const [pinnedOnly, setPinnedOnly] = useState(false);
+  const [sort, setSort] = useState<NoteSort>("pinned");
+  const [editorMode, setEditorMode] = useState<EditorMode>("write");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [expandedActionsId, setExpandedActionsId] = useState<string | null>(
+    null,
+  );
+  const [actionsAnchor, setActionsAnchor] = useState<HTMLElement | null>(null);
+  const [actionsAutoFocus, setActionsAutoFocus] = useState(false);
+  const [previewNoteId, setPreviewNoteId] = useState<string | null>(null);
+  const [previewAnchor, setPreviewAnchor] = useState<HTMLElement | null>(null);
+  const [previewAutoFocus, setPreviewAutoFocus] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkTag, setBulkTag] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [draftReady, setDraftReady] = useState(false);
+  const [draftSaved, setDraftSaved] = useState(true);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [removingImageId, setRemovingImageId] = useState<string | null>(null);
+  const [imageDragActive, setImageDragActive] = useState(false);
+
+  const previewNote = useMemo(
+    () => notes.find((note) => note.id === previewNoteId) ?? null,
+    [notes, previewNoteId],
+  );
+  const actionsNote = useMemo(
+    () => notes.find((note) => note.id === expandedActionsId) ?? null,
+    [notes, expandedActionsId],
+  );
+
+  const searchRef = useRef<HTMLInputElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const contentRef = useRef<HTMLTextAreaElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const editorRef = useRef<HTMLElement>(null);
+  const drawerToggleRef = useRef<HTMLButtonElement>(null);
+  const touchStartYRef = useRef<number | null>(null);
+  const deleteTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const bulkDeleteTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastRef = useRef<HTMLDivElement>(null);
+  const toastActionRef = useRef<HTMLButtonElement>(null);
+  const toastReturnFocusRef = useRef<HTMLElement | null>(null);
+  const previewOpenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const previewCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppressPreviewFocusRef = useRef(false);
+  const suppressActionsFocusRef = useRef(false);
+  const actionsTriggerRef = useRef<HTMLElement | null>(null);
+  const actionsOpenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const actionsCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestIdRef = useRef(0);
+  const mutationVersionRef = useRef(0);
+  const pinRequestsRef = useRef(new Map<string, number>());
+  const hasMounted = useRef(false);
+
+  const clearDraft = useCallback(() => {
+    try {
+      localStorage.removeItem(NOTES_DRAFT_KEY);
+    } catch {
+      // Storage can be unavailable in private browsing.
+    }
+  }, []);
+
+  const hideToast = useCallback(() => {
+    if (toastRef.current?.contains(document.activeElement)) {
+      const target = toastReturnFocusRef.current;
+      if (target?.isConnected) target.focus({ preventScroll: true });
+    }
+    if (toastTimer.current) {
+      clearTimeout(toastTimer.current);
+      toastTimer.current = null;
+    }
+    setToast(null);
+  }, []);
+
+  const dismissToast = hideToast;
+
+  const showToast = useCallback(
+    (next: Toast) => {
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+
+      toastReturnFocusRef.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      setToast(next);
+      toastTimer.current = setTimeout(hideToast, TOAST_DURATION_MS);
+    },
+    [hideToast],
+  );
+
+  useEffect(() => {
+    if (toast?.actionLabel) {
+      toastActionRef.current?.focus({ preventScroll: true });
+    }
+  }, [toast]);
+
+  const clearPreviewTimers = useCallback(() => {
+    if (previewOpenTimer.current) clearTimeout(previewOpenTimer.current);
+    if (previewCloseTimer.current) clearTimeout(previewCloseTimer.current);
+    previewOpenTimer.current = null;
+    previewCloseTimer.current = null;
+  }, []);
+
+  const closePreview = useCallback(() => {
+    clearPreviewTimers();
+    setPreviewNoteId(null);
+    setPreviewAnchor(null);
+    setPreviewAutoFocus(false);
+  }, [clearPreviewTimers]);
+
+  const openPreview = useCallback(
+    (note: Note, anchor: HTMLElement, autoFocus = false) => {
+      clearPreviewTimers();
+      if (drawerOpen) return;
+      setPreviewAnchor(anchor);
+      setPreviewNoteId(note.id);
+      setPreviewAutoFocus(autoFocus);
+    },
+    [clearPreviewTimers, drawerOpen],
+  );
+
+  const schedulePreviewOpen = useCallback(
+    (note: Note, anchor: HTMLElement) => {
+      clearPreviewTimers();
+      if (drawerOpen) return;
+      previewOpenTimer.current = setTimeout(() => {
+        previewOpenTimer.current = null;
+        setPreviewAnchor(anchor);
+        setPreviewNoteId(note.id);
+        setPreviewAutoFocus(false);
+      }, 300);
+    },
+    [clearPreviewTimers, drawerOpen],
+  );
+
+  const cancelPreviewClose = useCallback(() => {
+    if (previewCloseTimer.current) {
+      clearTimeout(previewCloseTimer.current);
+      previewCloseTimer.current = null;
+    }
+  }, []);
+
+  const schedulePreviewClose = useCallback(() => {
+    if (previewOpenTimer.current) {
+      clearTimeout(previewOpenTimer.current);
+      previewOpenTimer.current = null;
+    }
+    if (previewCloseTimer.current) clearTimeout(previewCloseTimer.current);
+    previewCloseTimer.current = setTimeout(() => {
+      previewCloseTimer.current = null;
+      setPreviewNoteId(null);
+      setPreviewAnchor(null);
+      setPreviewAutoFocus(false);
+    }, 140);
+  }, []);
+
+  const returnFocusToPreview = useCallback(() => {
+    suppressPreviewFocusRef.current = true;
+    previewAnchor?.focus({ preventScroll: true });
+    setTimeout(() => {
+      suppressPreviewFocusRef.current = false;
+    }, 0);
+  }, [previewAnchor]);
+
+  const clearActionsTimers = useCallback(() => {
+    if (actionsOpenTimer.current) clearTimeout(actionsOpenTimer.current);
+    if (actionsCloseTimer.current) clearTimeout(actionsCloseTimer.current);
+    actionsOpenTimer.current = null;
+    actionsCloseTimer.current = null;
+  }, []);
+
+  const closeActions = useCallback(() => {
+    clearActionsTimers();
+    setExpandedActionsId(null);
+    setActionsAnchor(null);
+    setActionsAutoFocus(false);
+  }, [clearActionsTimers]);
+
+  const showActions = useCallback(
+    (note: Note, anchor: HTMLElement, autoFocus = false) => {
+      clearActionsTimers();
+      if (drawerOpen) return;
+      setActionsAnchor(anchor);
+      setExpandedActionsId(note.id);
+      setActionsAutoFocus(autoFocus);
+    },
+    [clearActionsTimers, drawerOpen],
+  );
+
+  const scheduleActionsOpen = useCallback(
+    (note: Note, anchor: HTMLElement) => {
+      clearActionsTimers();
+      if (drawerOpen) return;
+      actionsOpenTimer.current = setTimeout(() => {
+        actionsOpenTimer.current = null;
+        setActionsAnchor(anchor);
+        setExpandedActionsId(note.id);
+        setActionsAutoFocus(false);
+      }, 180);
+    },
+    [clearActionsTimers, drawerOpen],
+  );
+
+  const cancelActionsClose = useCallback(() => {
+    if (actionsCloseTimer.current) {
+      clearTimeout(actionsCloseTimer.current);
+      actionsCloseTimer.current = null;
+    }
+  }, []);
+
+  const scheduleActionsClose = useCallback(() => {
+    if (actionsOpenTimer.current) {
+      clearTimeout(actionsOpenTimer.current);
+      actionsOpenTimer.current = null;
+    }
+    if (actionsCloseTimer.current) clearTimeout(actionsCloseTimer.current);
+    actionsCloseTimer.current = setTimeout(() => {
+      actionsCloseTimer.current = null;
+      setExpandedActionsId(null);
+      setActionsAnchor(null);
+      setActionsAutoFocus(false);
+    }, 140);
+  }, []);
+
+  const returnFocusToActions = useCallback(() => {
+    suppressActionsFocusRef.current = true;
+    const target = actionsTriggerRef.current ?? actionsAnchor;
+    target?.focus({ preventScroll: true });
+    setTimeout(() => {
+      suppressActionsFocusRef.current = false;
+    }, 0);
+  }, [actionsAnchor]);
+
+  const openDrawer = useCallback(() => {
+    closePreview();
+    closeActions();
+    setDrawerOpen(true);
+
+    // On touch devices, avoid popping up the keyboard just from opening the drawer.
+    if (window.matchMedia?.("(pointer: fine)").matches) {
+      requestAnimationFrame(() =>
+        titleRef.current?.focus({ preventScroll: true }),
+      );
+    }
+  }, [closePreview, closeActions]);
+
+  const closeDrawer = useCallback(() => {
+    setDrawerOpen(false);
+    drawerToggleRef.current?.focus();
+  }, []);
+
+  const markDraftDirty = useCallback(() => setDraftSaved(false), []);
+
+  const handleDrawerTouchStart = useCallback((event: React.TouchEvent) => {
+    touchStartYRef.current = event.touches[0]?.clientY ?? null;
+  }, []);
+
+  const handleDrawerTouchEnd = useCallback(
+    (event: React.TouchEvent) => {
+      const start = touchStartYRef.current;
+      touchStartYRef.current = null;
+      const end = event.changedTouches[0]?.clientY;
+
+      if (start !== null && typeof end === "number" && end - start > 60) {
+        closeDrawer();
+      }
+    },
+    [closeDrawer],
+  );
+
+  // Restore an in-progress note after a refresh.
+  useEffect(() => {
+    let restored: Draft | null = null;
+
+    try {
+      const raw = localStorage.getItem(NOTES_DRAFT_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<Draft>;
+        if (
+          typeof parsed.title === "string" &&
+          typeof parsed.content === "string" &&
+          typeof parsed.tags === "string"
+        ) {
+          restored = {
+            title: parsed.title,
+            content: parsed.content,
+            tags: parsed.tags,
+            editingId:
+              typeof parsed.editingId === "string" ? parsed.editingId : null,
+          };
+        }
+      }
+    } catch {
+      clearDraft();
+    }
+
+    queueMicrotask(() => {
+      if (restored) {
+        setForm({
+          title: restored.title,
+          content: restored.content,
+          tags: restored.tags,
+        });
+        setEditingId(restored.editingId);
+        setDrawerOpen(true);
+        setDraftSaved(true);
+      }
+      setDraftReady(true);
+    });
+  }, [clearDraft]);
+
+  // Autosave the active form so drafts survive a refresh.
+  useEffect(() => {
+    if (!draftReady) return;
+
+    const timeout = setTimeout(() => {
+      const hasContent = Boolean(
+        form.title.trim() || form.content.trim() || form.tags.trim(),
+      );
+
+      try {
+        if (hasContent) {
+          const draft: Draft = { ...form, editingId };
+          localStorage.setItem(NOTES_DRAFT_KEY, JSON.stringify(draft));
+        } else {
+          localStorage.removeItem(NOTES_DRAFT_KEY);
+        }
+      } catch {
+        // Storage can be unavailable in private browsing.
+      }
+
+      setDraftSaved(true);
+    }, 300);
+
+    return () => clearTimeout(timeout);
+  }, [form, editingId, draftReady]);
+
+  useEffect(() => {
+    return () => {
+      // Do not cancel pending deletes on unmount: navigating away during the
+      // undo window would leave "deleted" notes behind on the server.
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+      clearPreviewTimers();
+      clearActionsTimers();
+    };
+  }, [clearPreviewTimers, clearActionsTimers]);
+
+  const effectiveTags = useMemo(
+    () => activeTags.filter((tag) => availableTags.includes(tag)),
+    [activeTags, availableTags],
+  );
+  const tagsKey = effectiveTags.join(",");
+  const tagFilterLabel = effectiveTags.map((tag) => `#${tag}`).join(" + ");
+  const hasFilters = Boolean(debouncedSearch || pinnedOnly || tagsKey);
+
+  const visibleNotes = useMemo(() => sortNotes(notes, sort), [notes, sort]);
+
+  const clearFilters = useCallback(() => {
+    setSearch("");
+    setDebouncedSearch("");
+    setActiveTags([]);
+    setPinnedOnly(false);
+  }, []);
+
+  useEffect(() => {
+    const timeout = setTimeout(
+      () => setDebouncedSearch(search.trim()),
+      SEARCH_DEBOUNCE_MS,
+    );
+
+    return () => clearTimeout(timeout);
+  }, [search]);
+
+  const fetchNotesPage = useCallback(
+    async ({ cursor = null, append = false, signal }: FetchPageOptions = {}) => {
+      const requestId = ++requestIdRef.current;
+      const versionAtStart = mutationVersionRef.current;
+
+      if (append) setLoadingMore(true);
+      else setLoading(true);
+      setError(null);
+
+      const params = new URLSearchParams({
+        q: debouncedSearch,
+        sort,
+      });
+      if (tagsKey) params.set("tags", tagsKey);
+      if (pinnedOnly) params.set("pinned", "true");
+      if (cursor) params.set("cursor", cursor);
+
+      try {
+        const response = await fetch(`/api/notes?${params.toString()}`, {
+          signal,
+        });
+
+        if (!response.ok) {
+          const data = (await response.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          throw new Error(data.error ?? "Could not load notes.");
+        }
+
+        const data = (await response.json()) as NotesPageResponse;
+        if (
+          requestId !== requestIdRef.current ||
+          versionAtStart !== mutationVersionRef.current
+        ) {
+          // A local edit happened while this page was loading; its optimistic
+          // state is newer than the server snapshot in this response.
+          return;
+        }
+
+        setNotes((current) =>
+          append
+            ? mergeNotes(current, data.notes, sort)
+            : sortNotes(data.notes, sort),
+        );
+        setNextCursor(data.nextCursor);
+        setAvailableTags(data.tags);
+        setActiveTags((current) => {
+          const next = current.filter((tag) => data.tags.includes(tag));
+          return next.length === current.length ? current : next;
+        });
+        if (!append) {
+          const loadedIds = new Set(data.notes.map((note) => note.id));
+          setSelectedIds((current) => current.filter((id) => loadedIds.has(id)));
+        }
+      } catch (err) {
+        if (signal?.aborted || requestId !== requestIdRef.current) return;
+        setError(err instanceof Error ? err.message : "Could not load notes.");
+      } finally {
+        if (requestId === requestIdRef.current) {
+          if (append) setLoadingMore(false);
+          else setLoading(false);
+        }
+      }
+    },
+    [debouncedSearch, pinnedOnly, sort, tagsKey],
+  );
+
+  useEffect(() => {
+    const queryKey = `${sort}|${pinnedOnly ? "1" : "0"}|${tagsKey}|${debouncedSearch}`;
+
+    if (!hasMounted.current) {
+      hasMounted.current = true;
+      if (queryKey === INITIAL_QUERY_KEY) return;
+    }
+
+    const controller = new AbortController();
+    void fetchNotesPage({ signal: controller.signal });
+
+    return () => controller.abort();
+  }, [fetchNotesPage, sort, pinnedOnly, tagsKey, debouncedSearch]);
+
+  const loadMore = useCallback(() => {
+    if (!nextCursor || loading || loadingMore) return;
+    void fetchNotesPage({ cursor: nextCursor, append: true });
+  }, [fetchNotesPage, loading, loadingMore, nextCursor]);
+
+  const persistNote = useCallback(async () => {
+    if (saving) return;
+
+    if (!form.title.trim()) {
+      setError("A title is required.");
+      titleRef.current?.focus();
+      return;
+    }
+
+    const tags = parseTags(form.tags);
+    setSaving(true);
+    setError(null);
+
+    try {
+      const response = await fetch(
+        editingId ? `/api/notes/${editingId}` : "/api/notes",
+        {
+          method: editingId ? "PATCH" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: form.title,
+            content: form.content,
+            tags,
+          }),
+        },
+      );
+
+      if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new Error(data.error ?? "Could not save the note.");
+      }
+
+      const saved = (await response.json()) as Note;
+      mutationVersionRef.current += 1;
+
+      setNotes((current) =>
+        sortNotes(
+          editingId
+            ? current.map((note) => (note.id === editingId ? saved : note))
+            : [saved, ...current],
+          sort,
+        ),
+      );
+      setAvailableTags((current) =>
+        Array.from(new Set([...current, ...tags])).sort(),
+      );
+      setForm(emptyForm);
+      setEditingId(null);
+      setEditorMode("write");
+      clearDraft();
+      setDraftSaved(true);
+      closeDrawer();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the note.");
+    } finally {
+      setSaving(false);
+    }
+  }, [editingId, form, saving, sort, clearDraft, closeDrawer]);
+
+  const insertIntoContent = useCallback(
+    (text: string) => {
+      const textarea = contentRef.current;
+      const value = form.content;
+      const start = textarea?.selectionStart ?? value.length;
+      const end = textarea?.selectionEnd ?? value.length;
+      const before = value.slice(0, start);
+      const after = value.slice(end);
+      const leading = before && !before.endsWith("\n") ? "\n" : "";
+      const trailing = after && !after.startsWith("\n") ? "\n\n" : "\n";
+      const next = `${before}${leading}${text}${trailing}${after}`;
+      const caret = before.length + leading.length + text.length + trailing.length;
+
+      markDraftDirty();
+      setForm((current) => ({ ...current, content: next }));
+
+      requestAnimationFrame(() => {
+        textarea?.focus();
+        textarea?.setSelectionRange(caret, caret);
+      });
+    },
+    [form.content, markDraftDirty],
+  );
+
+  const uploadImageFiles = useCallback(
+    async (files: File[]) => {
+      const candidates = files.filter((file) => ALLOWED_IMAGE_TYPES.has(file.type));
+
+      if (candidates.length === 0) {
+        showToast({ message: "Choose a PNG, JPEG, WebP, GIF, or AVIF image." });
+        return;
+      }
+
+      setUploadingImage(true);
+      const markdown: string[] = [];
+
+      try {
+        for (const file of candidates) {
+          if (file.size > MAX_IMAGE_BYTES) {
+            showToast({ message: `${file.name} is larger than 5 MB.` });
+            continue;
+          }
+
+          const payload = new FormData();
+          payload.append("file", file);
+
+          try {
+            const response = await fetch("/api/images", {
+              method: "POST",
+              body: payload,
+            });
+            const data = (await response.json().catch(() => ({}))) as
+              | NoteImageMeta
+              | { error?: string };
+
+            if (!response.ok) {
+              throw new Error(
+                "error" in data ? data.error : `Could not upload ${file.name}.`,
+              );
+            }
+
+            const image = data as NoteImageMeta;
+            markdown.push(`![${image.name}](${image.url})`);
+          } catch (err) {
+            showToast({
+              message: err instanceof Error ? err.message : `Could not upload ${file.name}.`,
+            });
+          }
+        }
+
+        if (markdown.length > 0) insertIntoContent(markdown.join("\n"));
+      } finally {
+        setUploadingImage(false);
+        if (imageInputRef.current) imageInputRef.current.value = "";
+      }
+    },
+    [insertIntoContent, showToast],
+  );
+
+  const removeEditorImage = useCallback(
+    async (id: string) => {
+      if (removingImageId) return;
+
+      setRemovingImageId(id);
+      setError(null);
+
+      try {
+        const response = await fetch(`/api/images/${id}`, { method: "DELETE" });
+
+        if (!response.ok) throw new Error("Could not remove the image.");
+
+        markDraftDirty();
+        setForm((current) => ({
+          ...current,
+          content: stripImageReferences(current.content, id),
+        }));
+        showToast({ message: "Image removed." });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not remove the image.");
+      } finally {
+        setRemovingImageId(null);
+      }
+    },
+    [markDraftDirty, removingImageId, showToast],
+  );
+
+  const handleImageDrop = useCallback(
+    (event: React.DragEvent<HTMLTextAreaElement>) => {
+      event.preventDefault();
+      setImageDragActive(false);
+      const files = Array.from(event.dataTransfer.files);
+      if (files.length > 0) void uploadImageFiles(files);
+    },
+    [uploadImageFiles],
+  );
+
+  const handleImagePaste = useCallback(
+    (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+      const files = Array.from(event.clipboardData.files);
+      if (files.length === 0) return;
+
+      event.preventDefault();
+      void uploadImageFiles(files);
+    },
+    [uploadImageFiles],
+  );
+
+  const startEditing = useCallback(
+    (note: Note) => {
+      setEditingId(note.id);
+      setEditorMode("write");
+      setForm({
+        title: note.title,
+        content: note.content,
+        tags: note.tags.join(", "),
+      });
+      setDraftSaved(false);
+      openDrawer();
+    },
+    [openDrawer],
+  );
+
+  const cancelEditing = useCallback(() => {
+    setEditingId(null);
+    setForm(emptyForm);
+    setEditorMode("write");
+    clearDraft();
+    setDraftSaved(true);
+    closeDrawer();
+  }, [clearDraft, closeDrawer]);
+
+  const togglePin = useCallback(
+    async (note: Note) => {
+      setError(null);
+      const nextPinned = !note.pinned;
+      const optimistic: Note = { ...note, pinned: nextPinned };
+      const requestNumber = (pinRequestsRef.current.get(note.id) ?? 0) + 1;
+      pinRequestsRef.current.set(note.id, requestNumber);
+      mutationVersionRef.current += 1;
+
+      setNotes((current) =>
+        sortNotes(
+          current.map((item) => (item.id === note.id ? optimistic : item)),
+          sort,
+        ),
+      );
+
+      try {
+        const response = await fetch(`/api/notes/${note.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pinned: nextPinned }),
+        });
+
+        if (!response.ok) throw new Error("Could not update the note.");
+
+        const saved = (await response.json()) as Note;
+        if (pinRequestsRef.current.get(note.id) !== requestNumber) return;
+        mutationVersionRef.current += 1;
+        setNotes((current) =>
+          sortNotes(
+            current.map((item) => (item.id === note.id ? saved : item)),
+            sort,
+          ),
+        );
+      } catch {
+        if (pinRequestsRef.current.get(note.id) !== requestNumber) return;
+        mutationVersionRef.current += 1;
+        setNotes((current) =>
+          sortNotes(
+            current.map((item) => (item.id === note.id ? note : item)),
+            sort,
+          ),
+        );
+        setError("Could not update the note. Your change was reverted.");
+      }
+    },
+    [sort],
+  );
+
+  const toggleSelected = useCallback((id: string) => {
+    setSelectedIds((current) =>
+      current.includes(id)
+        ? current.filter((selected) => selected !== id)
+        : [...current, id],
+    );
+  }, []);
+
+  const selectAllVisible = useCallback(() => {
+    const visibleIds = visibleNotes.map((note) => note.id);
+    const allSelected =
+      visibleIds.length > 0 &&
+      visibleIds.every((id) => selectedIds.includes(id));
+
+    setSelectedIds((current) =>
+      allSelected
+        ? []
+        : Array.from(new Set([...current, ...visibleIds])),
+    );
+  }, [selectedIds, visibleNotes]);
+
+  const runBulkAction = useCallback(
+    async (action: Exclude<BulkAction, "delete">) => {
+      if (bulkBusy || selectedIds.length === 0) return;
+
+      const ids = selectedIds;
+      const snapshots = notes
+        .map((note, index) => ({ note, index }))
+        .filter(({ note }) => ids.includes(note.id));
+
+      if (snapshots.length === 0) {
+        setSelectedIds([]);
+        return;
+      }
+
+      const normalizedTag =
+        action === "addTag" || action === "removeTag"
+          ? parseTags(bulkTag)[0]
+          : undefined;
+
+      if (
+        (action === "addTag" || action === "removeTag") &&
+        !normalizedTag
+      ) {
+        return;
+      }
+
+      const previousById = new Map(
+        snapshots.map(({ note }) => [note.id, note]),
+      );
+      setBulkBusy(true);
+      setError(null);
+      mutationVersionRef.current += 1;
+
+      setNotes((current) =>
+        sortNotes(
+          current.map((note) => {
+            if (!ids.includes(note.id)) return note;
+            if (action === "pin") return { ...note, pinned: true };
+            if (action === "unpin") return { ...note, pinned: false };
+            if (action === "addTag" && normalizedTag) {
+              return {
+                ...note,
+                tags: Array.from(new Set([...note.tags, normalizedTag])).slice(0, 10),
+              };
+            }
+            if (action === "removeTag" && normalizedTag) {
+              return {
+                ...note,
+                tags: note.tags.filter((tag) => tag !== normalizedTag),
+              };
+            }
+            return note;
+          }),
+          sort,
+        ),
+      );
+
+      try {
+        const body: { ids: string[]; action: BulkAction; tag?: string } = {
+          ids,
+          action,
+        };
+        if (normalizedTag) body.tag = normalizedTag;
+
+        const response = await fetch("/api/notes/bulk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+
+        if (!response.ok) {
+          const data = (await response.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          throw new Error(data.error ?? "Could not update the selected notes.");
+        }
+
+        const data = (await response.json()) as BulkNotesResponse;
+        mutationVersionRef.current += 1;
+        setNotes((current) => mergeNotes(current, data.notes, sort));
+        setAvailableTags(data.tags);
+        setSelectedIds([]);
+        setBulkTag("");
+      } catch (err) {
+        mutationVersionRef.current += 1;
+        setNotes((current) =>
+          sortNotes(
+            current.map((note) => previousById.get(note.id) ?? note),
+            sort,
+          ),
+        );
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Could not update the selected notes. Changes were reverted.",
+        );
+      } finally {
+        setBulkBusy(false);
+      }
+    },
+    [bulkBusy, bulkTag, notes, selectedIds, sort],
+  );
+
+  const deleteSelected = useCallback(() => {
+    if (selectedIds.length === 0) return;
+
+    const ids = new Set(selectedIds);
+    const snapshots: SelectedNoteSnapshot[] = notes
+      .map((note, index) => ({ note, index }))
+      .filter(({ note }) => ids.has(note.id));
+
+    if (snapshots.length === 0) {
+      setSelectedIds([]);
+      return;
+    }
+
+    const bulkId = `bulk-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const count = snapshots.length;
+
+    mutationVersionRef.current += 1;
+    setNotes((current) => current.filter((note) => !ids.has(note.id)));
+    setSelectedIds([]);
+    setError(null);
+
+    const commitDelete = async () => {
+      bulkDeleteTimers.current.delete(bulkId);
+
+      try {
+        const response = await fetch("/api/notes/bulk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ids: snapshots.map(({ note }) => note.id),
+            action: "delete",
+          }),
+        });
+
+        if (!response.ok) throw new Error("Could not delete the selected notes.");
+
+        const data = (await response.json()) as BulkNotesResponse;
+        setAvailableTags(data.tags);
+      } catch {
+        mutationVersionRef.current += 1;
+        setNotes((current) => restoreSnapshots(current, snapshots, sort));
+        setError("Could not delete the selected notes. They have been restored.");
+      }
+    };
+
+    bulkDeleteTimers.current.set(
+      bulkId,
+      setTimeout(() => void commitDelete(), DELETE_DELAY_MS),
+    );
+
+    showToast({
+      message: `Deleted ${count} note${count === 1 ? "" : "s"}.`,
+      actionLabel: "Undo",
+      onAction: () => {
+        const pending = bulkDeleteTimers.current.get(bulkId);
+        if (pending) {
+          clearTimeout(pending);
+          bulkDeleteTimers.current.delete(bulkId);
+        }
+        mutationVersionRef.current += 1;
+        setNotes((current) => restoreSnapshots(current, snapshots, sort));
+        dismissToast();
+      },
+    });
+  }, [dismissToast, notes, selectedIds, showToast, sort]);
+
+  const deleteNote = useCallback(
+    (note: Note) => {
+      setError(null);
+      const index = notes.findIndex((item) => item.id === note.id);
+      if (index === -1) return;
+
+      mutationVersionRef.current += 1;
+      setNotes((current) => current.filter((item) => item.id !== note.id));
+      setSelectedIds((current) => current.filter((id) => id !== note.id));
+      if (editingId === note.id) cancelEditing();
+
+      const commitDelete = async () => {
+        deleteTimers.current.delete(note.id);
+
+        try {
+          const response = await fetch(`/api/notes/${note.id}`, {
+            method: "DELETE",
+          });
+          if (!response.ok) throw new Error("Could not delete the note.");
+        } catch {
+          mutationVersionRef.current += 1;
+          setNotes((current) => {
+            if (current.some((item) => item.id === note.id)) return current;
+            const restored = [...current];
+            restored.splice(Math.min(index, restored.length), 0, note);
+            return sortNotes(restored, sort);
+          });
+          setError("Could not delete the note. It has been restored.");
+        }
+      };
+
+      deleteTimers.current.set(
+        note.id,
+        setTimeout(() => void commitDelete(), DELETE_DELAY_MS),
+      );
+
+      showToast({
+        message: `Deleted “${note.title || "Untitled note"}”.`,
+        actionLabel: "Undo",
+        onAction: () => {
+          const pending = deleteTimers.current.get(note.id);
+          if (pending) {
+            clearTimeout(pending);
+            deleteTimers.current.delete(note.id);
+          }
+
+          mutationVersionRef.current += 1;
+          setNotes((current) => {
+            if (current.some((item) => item.id === note.id)) return current;
+            const restored = [...current];
+            restored.splice(Math.min(index, restored.length), 0, note);
+            return sortNotes(restored, sort);
+          });
+          dismissToast();
+        },
+      });
+    },
+    [notes, editingId, cancelEditing, sort, showToast, dismissToast],
+  );
+
+  const handleSignOut = useCallback(async () => {
+    await signOut();
+    router.push("/login");
+    router.refresh();
+  }, [router]);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      const modifier = event.metaKey || event.ctrlKey;
+      const key = event.key?.toLowerCase();
+
+      if (!key) return;
+      if (document.querySelector("[data-shortcuts-dialog]")) return;
+
+      if (modifier && key === "k") {
+        event.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return;
+      }
+
+      if (modifier && key === "s") {
+        event.preventDefault();
+        void persistNote();
+        return;
+      }
+
+      if (event.key === "Escape" && drawerOpen) {
+        event.preventDefault();
+        if (editingId || form.title || form.content || form.tags) {
+          cancelEditing();
+        } else {
+          closeDrawer();
+        }
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [drawerOpen, editingId, form, persistNote, cancelEditing, closeDrawer]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (editorRef.current?.contains(target)) return;
+      if (drawerToggleRef.current?.contains(target)) return;
+      if (
+        target instanceof Element &&
+        target.closest(
+          "[data-note-preview], [data-note-card-actions], [data-shortcuts-dialog], [role='status'], [role='alertdialog']",
+        )
+      ) {
+        return;
+      }
+      closeDrawer();
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, [drawerOpen, closeDrawer]);
+
+  function handleFormSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void persistNote();
+  }
+
+  useFocusTrap({ ref: editorRef, active: drawerOpen });
+
+  const formHasContent = Boolean(form.title || form.content || form.tags);
+  const editorImageIds = useMemo(
+    () => extractImageIds(form.content),
+    [form.content],
+  );
+  const wordCount = countWords(form.content);
+  const draftStatusLabel = saving
+    ? "Saving note..."
+    : draftSaved
+      ? formHasContent
+        ? "Draft saved locally"
+        : "Ready to write"
+      : "Saving draft...";
+  const searchPending = search !== debouncedSearch;
+  const bulkTagName = parseTags(bulkTag)[0] ?? "";
+  const allVisibleSelected =
+    visibleNotes.length > 0 &&
+    visibleNotes.every((note) => selectedIds.includes(note.id));
+
+  return (
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="notes-paper min-h-dvh focus:outline-none"
+    >
+      <div
+        className={cn(
+          "mx-auto w-full max-w-6xl px-6 pt-8",
+          drawerOpen ? "pb-[min(82dvh,700px)] md:pb-32" : "pb-28",
+        )}
+      >
+        <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="font-sans text-2xl font-bold tracking-tight text-foreground">
+              My Notes
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              {user.name || user.email || "Signed in"}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <AppearanceControls />
+            <Separator orientation="vertical" className="h-5" />
+            <ShortcutsHelp />
+            <Button asChild variant="outline" size="sm">
+              <Link href="/settings">
+                <SettingsIcon aria-hidden />
+                Settings
+              </Link>
+            </Button>
+            <Button type="button" variant="outline" onClick={handleSignOut}>
+              Sign out
+            </Button>
+          </div>
+        </header>
+
+        {error && (
+          <p
+            role="alert"
+            className="mb-6 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+          >
+            {error}
+          </p>
+        )}
+
+        <section className="space-y-4" aria-label="Your notes">
+            <div className="relative">
+              <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                ref={searchRef}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search notes by title, content, or tag..."
+                aria-label="Search notes"
+                aria-keyshortcuts="Control+K Meta+K"
+                aria-busy={loading || searchPending}
+                className="h-12 bg-card/90 pl-9 backdrop-blur-sm"
+              />
+            </div>
+
+            <div
+              className="flex flex-wrap items-center gap-2"
+              role="group"
+              aria-label="Filter notes"
+            >
+              <Button
+                type="button"
+                size="sm"
+                variant={pinnedOnly ? "secondary" : "outline"}
+                aria-label="Pinned only"
+                aria-pressed={pinnedOnly}
+                onClick={() => setPinnedOnly((current) => !current)}
+              >
+                <PinIcon aria-hidden />
+                Pinned only
+              </Button>
+              {availableTags.length > 0 && (
+                <>
+                  <span
+                    className="mx-1 h-5 w-px bg-border"
+                    aria-hidden
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={effectiveTags.length === 0 ? "secondary" : "outline"}
+                    aria-label="All tags"
+                    aria-pressed={effectiveTags.length === 0}
+                    onClick={() => setActiveTags([])}
+                  >
+                    All tags
+                  </Button>
+                  {availableTags.map((tag) => {
+                    const active = effectiveTags.includes(tag);
+
+                    return (
+                      <Button
+                        key={tag}
+                        type="button"
+                        size="sm"
+                        variant={active ? "secondary" : "outline"}
+                        aria-label={`Filter by tag ${tag}`}
+                        aria-pressed={active}
+                        onClick={() =>
+                          setActiveTags((current) =>
+                            current.includes(tag)
+                              ? current.filter((item) => item !== tag)
+                              : [...current, tag],
+                          )
+                        }
+                        className="rounded-full"
+                      >
+                        #{tag}
+                      </Button>
+                    );
+                  })}
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
+                {loadingMore
+                  ? "Loading more notes..."
+                  : loading || searchPending
+                    ? "Searching notes..."
+                    : `${visibleNotes.length} note${visibleNotes.length === 1 ? "" : "s"}`}
+              </p>
+              <div className="flex items-center gap-2">
+                <Label htmlFor="note-sort" className="text-xs text-muted-foreground">
+                  Sort
+                </Label>
+                <select
+                  id="note-sort"
+                  value={sort}
+                  onChange={(event) => setSort(event.target.value as NoteSort)}
+                  className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                  <option value="pinned">Pinned first</option>
+                  <option value="updated">Recently updated</option>
+                  <option value="created">Recently created</option>
+                  <option value="title">Title A–Z</option>
+                </select>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={selectAllVisible}
+                  disabled={visibleNotes.length === 0}
+                  aria-pressed={allVisibleSelected}
+                  className="h-9 px-2 text-xs"
+                >
+                  {allVisibleSelected ? "Clear selection" : "Select all"}
+                </Button>
+              </div>
+            </div>
+
+            {selectedIds.length > 0 && (
+              <div
+                role="group"
+                aria-label="Bulk actions"
+                className="flex flex-wrap items-center gap-2 rounded-xl border bg-card/90 px-3 py-2 backdrop-blur-sm"
+              >
+                <span className="mr-1 text-sm font-medium">
+                  {selectedIds.length} selected
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void runBulkAction("pin")}
+                  disabled={bulkBusy}
+                >
+                  Pin
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void runBulkAction("unpin")}
+                  disabled={bulkBusy}
+                >
+                  Unpin
+                </Button>
+                <Separator orientation="vertical" className="h-5" />
+                <TagsIcon className="size-3.5 text-muted-foreground" aria-hidden />
+                <Input
+                  value={bulkTag}
+                  onChange={(event) => setBulkTag(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      void runBulkAction("addTag");
+                    }
+                  }}
+                  aria-label="Tag for selected notes"
+                  placeholder="tag"
+                  className="h-8 w-24 text-xs"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void runBulkAction("addTag")}
+                  disabled={bulkBusy || !bulkTagName}
+                >
+                  Add tag
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void runBulkAction("removeTag")}
+                  disabled={bulkBusy || !bulkTagName}
+                >
+                  Remove tag
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={deleteSelected}
+                  disabled={bulkBusy}
+                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                >
+                  <Trash2Icon className="size-3.5" aria-hidden />
+                  Delete
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setSelectedIds([])}
+                  disabled={bulkBusy}
+                >
+                  Clear
+                </Button>
+              </div>
+            )}
+
+            {loading && notes.length === 0 ? (
+              <div
+                className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4"
+                aria-hidden
+              >
+                {[0, 1, 2, 3].map((item) => (
+                  <div
+                    key={item}
+                    className="surface-shadow h-52 animate-pulse rounded-2xl border bg-card/60"
+                  />
+                ))}
+              </div>
+            ) : visibleNotes.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-border px-6 py-14 text-center">
+                <div className="mx-auto grid size-12 place-items-center rounded-full bg-surface-accent/10 text-surface-accent">
+                  <BookOpenIcon className="size-5" aria-hidden />
+                </div>
+                <p className="mt-4 font-medium">
+                  {debouncedSearch
+                    ? "No matching notes"
+                    : pinnedOnly
+                      ? "No pinned notes"
+                      : effectiveTags.length > 0
+                        ? "Nothing tagged yet"
+                        : "Your space is ready"}
+                </p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {debouncedSearch
+                    ? "Try a different word or clear the search."
+                    : pinnedOnly && effectiveTags.length > 0
+                      ? `No pinned note matches all of ${tagFilterLabel}.`
+                      : pinnedOnly
+                        ? "Pin a note or turn off the pinned filter."
+                        : effectiveTags.length > 0
+                          ? `There are no notes tagged “${tagFilterLabel}”.`
+                          : "Capture a thought, then pin and tag it for later."}
+                </p>
+                {hasFilters ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={clearFilters}
+                    className="mt-5"
+                  >
+                    Clear filters
+                  </Button>
+                ) : (
+                  <Button type="button" onClick={openDrawer} className="mt-5">
+                    <PlusIcon aria-hidden />
+                    Create your first note
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4">
+                {visibleNotes.map((note) => {
+                  const selected = selectedIds.includes(note.id);
+                  const imageIds = extractImageIds(note.content);
+                  const readableContent = imageIds
+                    .reduce(
+                      (value, id) => stripImageReferences(value, id),
+                      note.content,
+                    )
+                    .trim();
+                  const words = countWords(readableContent);
+                  const preview = readableContent.slice(0, 600);
+                  const coverImageId = imageIds[0];
+                  const actionsOpen = expandedActionsId === note.id;
+
+                  const heading = (
+                    <div className="flex items-start gap-3">
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        onChange={() => toggleSelected(note.id)}
+                        aria-label={`Select ${note.title || "Untitled note"}`}
+                        className={cn(
+                          "mt-1 size-4 shrink-0 cursor-pointer",
+                          coverImageId && "bg-white/90",
+                        )}
+                        style={{ accentColor: "var(--surface-accent)" }}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <Link
+                          href={`/notes/${note.id}`}
+                          onPointerEnter={(event) => {
+                            if (event.pointerType === "mouse") {
+                              closeActions();
+                              schedulePreviewOpen(note, event.currentTarget);
+                            }
+                          }}
+                          onPointerLeave={(event) => {
+                            if (event.pointerType === "mouse") {
+                              schedulePreviewClose();
+                            }
+                          }}
+                          onFocus={(event) => {
+                            if (suppressPreviewFocusRef.current) return;
+                            closeActions();
+                            openPreview(
+                              note,
+                              event.currentTarget,
+                              event.currentTarget.matches(":focus-visible"),
+                            );
+                          }}
+                          onBlur={() => schedulePreviewClose()}
+                          onClick={closePreview}
+                          className={cn(
+                            "line-clamp-2 break-words font-sans font-semibold leading-snug hover:text-surface-accent focus-visible:underline",
+                            coverImageId
+                              ? "pr-2 text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.7)]"
+                              : "pr-16",
+                          )}
+                        >
+                          {note.title}
+                        </Link>
+                        <p
+                          className={cn(
+                            "mt-1 text-[11px]",
+                            coverImageId
+                              ? "text-white/75"
+                              : "text-muted-foreground",
+                          )}
+                          title={new Date(note.updatedAt).toLocaleString()}
+                          suppressHydrationWarning
+                        >
+                          Updated {formatRelativeDate(note.updatedAt)}
+                        </p>
+                      </div>
+                    </div>
+                  );
+
+                  const previewBlock = (
+                    <div
+                      className={cn(
+                        "pointer-events-none relative mt-3 min-h-0 overflow-hidden",
+                        coverImageId ? "max-h-11" : "max-h-24",
+                      )}
+                    >
+                      {preview ? (
+                        <MarkdownPreview
+                          content={preview}
+                          className={cn(
+                            "text-sm [&>blockquote]:line-clamp-2 [&>h1]:line-clamp-2 [&>h2]:line-clamp-2 [&>h3]:line-clamp-2 [&>ol]:line-clamp-2 [&>p]:line-clamp-2 [&>pre]:line-clamp-2 [&>ul]:line-clamp-2",
+                            coverImageId
+                              ? "text-white/90 [text-shadow:0_1px_2px_rgba(0,0,0,0.8)] [&_a]:text-white"
+                              : "text-muted-foreground [&>p]:line-clamp-3",
+                          )}
+                        />
+                      ) : (
+                        <p
+                          className={cn(
+                            "text-sm italic",
+                            coverImageId
+                              ? "text-white/70"
+                              : "text-muted-foreground",
+                          )}
+                        >
+                          No content yet.
+                        </p>
+                      )}
+                      <div
+                        className={cn(
+                          "absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t",
+                          coverImageId ? "from-black/70" : "from-card",
+                        )}
+                      />
+                    </div>
+                  );
+
+                  const tagsBlock =
+                    note.tags.length > 0 ? (
+                      <div className="mt-3 flex flex-wrap items-center gap-1.5 overflow-hidden">
+                        {note.tags.slice(0, 3).map((tag) => (
+                          <Badge
+                            key={tag}
+                            variant="secondary"
+                            className={cn(
+                              "max-w-[8.5rem] truncate rounded-full text-[11px]",
+                              coverImageId &&
+                                "border border-white/25 bg-white/15 text-white",
+                            )}
+                          >
+                            #{tag}
+                          </Badge>
+                        ))}
+                        {note.tags.length > 3 && (
+                          <span
+                            className={cn(
+                              "shrink-0 text-[11px]",
+                              coverImageId
+                                ? "text-white/75"
+                                : "text-muted-foreground",
+                            )}
+                          >
+                            +{note.tags.length - 3}
+                          </span>
+                        )}
+                      </div>
+                    ) : null;
+
+                  return (
+                    <Card
+                      key={note.id}
+                      onPointerEnter={(event) => {
+                        if (event.pointerType !== "mouse") return;
+                        closePreview();
+                        scheduleActionsOpen(note, event.currentTarget);
+                      }}
+                      onPointerLeave={(event) => {
+                        if (event.pointerType === "mouse") {
+                          scheduleActionsClose();
+                        }
+                      }}
+                      onFocusCapture={(event) => {
+                        if (suppressActionsFocusRef.current) return;
+                        actionsTriggerRef.current =
+                          event.target instanceof HTMLElement
+                            ? event.target
+                            : null;
+                        closePreview();
+                        showActions(note, event.currentTarget);
+                      }}
+                      onBlurCapture={(event) => {
+                        if (
+                          !event.currentTarget.contains(
+                            event.relatedTarget as Node | null,
+                          )
+                        ) {
+                          scheduleActionsClose();
+                        }
+                      }}
+                      className={cn(
+                        "surface-shadow group relative flex flex-col gap-0 overflow-hidden rounded-2xl border-0 bg-card/90 p-0 backdrop-blur-sm transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-2xl motion-reduce:transition-none motion-reduce:hover:translate-y-0",
+                        coverImageId && "h-[25rem]",
+                        note.pinned && "ring-1 ring-surface-accent/30",
+                        selected && "ring-2 ring-surface-accent/50",
+                      )}
+                    >
+                      {coverImageId && (
+                        <div className="absolute inset-0 overflow-hidden">
+                          <Image
+                            src={imageUrl(coverImageId)}
+                            alt={`Image attached to ${note.title}`}
+                            fill
+                            unoptimized
+                            sizes="(min-width: 1280px) 25vw, (min-width: 768px) 33vw, 50vw"
+                            className="object-cover transition duration-300 group-hover:scale-[1.04] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-black/25 to-black/90" />
+                          {imageIds.length > 1 && (
+                            <span className="absolute left-3 top-3 z-20 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm">
+                              +{imageIds.length - 1} more
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {note.pinned && (
+                        <span className="absolute right-0 top-0 z-20 rounded-bl-lg bg-surface-accent px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-surface-accent-foreground shadow-sm">
+                          Pinned
+                        </span>
+                      )}
+
+                      <CardContent
+                        className={cn(
+                          "z-10 p-0",
+                          coverImageId
+                            ? "absolute inset-x-0 bottom-0"
+                            : "relative flex min-h-0 flex-1 flex-col",
+                        )}
+                      >
+                        {coverImageId ? (
+                          <div className="flex flex-col bg-gradient-to-t from-black/95 via-black/80 to-transparent px-5 pb-14 pt-16">
+                            {heading}
+                            {previewBlock}
+                            {tagsBlock}
+                            <div className="mt-auto pt-3">
+                              <p className="text-[11px] text-white/75">
+                                {words} word{words === 1 ? "" : "s"}
+                              </p>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex min-h-0 flex-1 flex-col px-6 pb-14 pt-5">
+                            {heading}
+                            {previewBlock}
+                            {tagsBlock}
+                            <div className="mt-auto pt-4">
+                              <p className="text-[11px] text-muted-foreground">
+                                {words} word{words === 1 ? "" : "s"}
+                              </p>
+                            </div>
+                          </div>
+                        )}
+                      </CardContent>
+
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          closePreview();
+                          actionsTriggerRef.current = event.currentTarget;
+                          const card = event.currentTarget.closest(
+                            '[data-slot="card"]',
+                          ) as HTMLElement | null;
+                          if (card) showActions(note, card, true);
+                        }}
+                        aria-label={`Show actions for ${note.title || "Untitled note"}`}
+                        aria-haspopup="dialog"
+                        aria-expanded={actionsOpen}
+                        className={cn(
+                          "absolute bottom-3 right-3 z-30 flex size-9 items-center justify-center rounded-full border border-border/70 bg-background/95 text-foreground shadow-xl backdrop-blur transition-opacity duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+                          "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100",
+                          actionsOpen && "opacity-100",
+                        )}
+                      >
+                        <EllipsisIcon className="size-4" aria-hidden />
+                      </button>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
+
+            {nextCursor && (
+              <div className="flex justify-center pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={loadMore}
+                  disabled={loading || loadingMore}
+                >
+                  {loadingMore ? "Loading more..." : "Load more notes"}
+                </Button>
+              </div>
+            )}
+        </section>
+      </div>
+
+      {actionsNote && actionsAnchor && (
+        <NoteCardActions
+          note={actionsNote}
+          anchor={actionsAnchor}
+          onClose={closeActions}
+          onCancelClose={cancelActionsClose}
+          onEdit={startEditing}
+          onTogglePin={(note) => void togglePin(note)}
+          onDelete={deleteNote}
+          autoFocus={actionsAutoFocus}
+          onReturnFocus={returnFocusToActions}
+        />
+      )}
+
+      {previewNote && previewAnchor && (
+        <NotePreview
+          note={previewNote}
+          anchor={previewAnchor}
+          onClose={closePreview}
+          onCancelClose={cancelPreviewClose}
+          onReturnFocus={returnFocusToPreview}
+          autoFocus={previewAutoFocus}
+        />
+      )}
+
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex flex-col items-center gap-3 px-4 pb-4">
+        {toast && (
+          <div
+            ref={toastRef}
+            role={toast.actionLabel ? "alertdialog" : "status"}
+            aria-live={toast.actionLabel ? undefined : "polite"}
+            aria-label={toast.actionLabel ? toast.message : undefined}
+            aria-atomic="true"
+            className="note-toast-enter pointer-events-auto flex w-[min(92vw,28rem)] items-center gap-3 rounded-xl border bg-popover px-4 py-3 text-sm text-popover-foreground shadow-xl"
+          >
+            <span className="flex-1">{toast.message}</span>
+            {toast.actionLabel && (
+              <Button
+                ref={toastActionRef}
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => toast.onAction?.()}
+                className="text-surface-accent"
+              >
+                {toast.actionLabel}
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Dismiss notification"
+              onClick={dismissToast}
+              className="size-7"
+            >
+              <XIcon className="size-4" />
+            </Button>
+          </div>
+        )}
+
+        {drawerOpen && (
+          <span
+            aria-hidden
+            className="pointer-events-none absolute bottom-[4.625rem] left-1/2 hidden size-3 -translate-x-1/2 rotate-45 border-b border-r border-border/80 bg-card/95 md:block"
+          />
+        )}
+
+        <section
+          ref={editorRef}
+          id="note-drawer"
+          role="dialog"
+          aria-modal={drawerOpen ? true : undefined}
+          aria-label="Note editor"
+          tabIndex={-1}
+          aria-hidden={!drawerOpen}
+          inert={!drawerOpen}
+          data-note-editor=""
+          data-state={drawerOpen ? "open" : "closed"}
+          className={cn(
+            "note-editor surface-shadow font-sans pointer-events-auto fixed inset-x-3 bottom-20 z-50 mx-auto w-auto max-w-6xl overflow-hidden rounded-2xl border border-border/80 bg-card/95 shadow-2xl backdrop-blur-xl transition duration-200 ease-out motion-reduce:transition-none md:inset-x-auto md:bottom-20 md:left-1/2 md:right-auto md:w-[min(56rem,calc(100vw-4rem))] md:-translate-x-1/2",
+            drawerOpen
+              ? "visible translate-y-0 opacity-100"
+              : "invisible pointer-events-none translate-y-3 opacity-0",
+          )}
+        >
+          <div
+            onTouchStart={handleDrawerTouchStart}
+            onTouchEnd={handleDrawerTouchEnd}
+          >
+            <div
+              className="mx-auto mt-2 h-1 w-10 rounded-full bg-muted-foreground/30 sm:hidden"
+              aria-hidden
+            />
+            <div className="flex items-center justify-between gap-3 border-b bg-background/40 px-4 py-2.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <h2 className="truncate font-sans text-sm font-semibold">
+                  {editingId ? "Edit note" : "New note"}
+                </h2>
+                {formHasContent && (
+                  <Badge variant="secondary" className="rounded-full text-[10px]">
+                    Draft
+                  </Badge>
+                )}
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className="truncate text-[11px] text-muted-foreground"
+                >
+                  {draftStatusLabel}
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Collapse editor"
+                onClick={closeDrawer}
+                className="size-7"
+              >
+                <ChevronDownIcon className="size-4" />
+              </Button>
+            </div>
+          </div>
+
+            <form
+              onSubmit={handleFormSubmit}
+              aria-busy={saving}
+              className="max-h-[min(76dvh,680px)] overflow-y-auto p-4"
+            >
+              <div className="grid gap-4 md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="note-title">Title</Label>
+                    <Input
+                      ref={titleRef}
+                      id="note-title"
+                      value={form.title}
+                      onChange={(event) => {
+                        markDraftDirty();
+                        setForm((current) => ({
+                          ...current,
+                          title: event.target.value,
+                        }));
+                      }}
+                      placeholder="Untitled note"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label htmlFor="note-tags">Tags</Label>
+                    <Input
+                      id="note-tags"
+                      value={form.tags}
+                      onChange={(event) => {
+                        markDraftDirty();
+                        setForm((current) => ({
+                          ...current,
+                          tags: event.target.value,
+                        }));
+                      }}
+                      placeholder="work, ideas, reading"
+                      aria-describedby="note-tags-help"
+                    />
+                    <p id="note-tags-help" className="text-xs text-muted-foreground">
+                      Comma separated, up to 10 tags.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <Button type="submit" disabled={saving} className="flex-1">
+                      {saving
+                        ? "Saving..."
+                        : editingId
+                          ? "Save changes"
+                          : "Add note"}
+                    </Button>
+                    {(editingId || formHasContent) && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={cancelEditing}
+                      >
+                        {editingId ? "Cancel" : "Clear"}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {editorMode === "preview" ? (
+                      <p className="text-sm font-medium">Content</p>
+                    ) : (
+                      <Label htmlFor="note-content">Content</Label>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        ref={imageInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                        multiple
+                        className="hidden"
+                        tabIndex={-1}
+                        onChange={(event) => {
+                          const files = Array.from(event.target.files ?? []);
+                          if (files.length > 0) void uploadImageFiles(files);
+                        }}
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => imageInputRef.current?.click()}
+                        disabled={uploadingImage}
+                        className="h-7 px-2 text-[11px]"
+                      >
+                        <ImagePlusIcon className="size-3.5" aria-hidden />
+                        {uploadingImage ? "Uploading..." : "Image"}
+                      </Button>
+                      <div
+                        role="group"
+                        aria-label="Editor mode"
+                        className="flex rounded-md border p-0.5"
+                      >
+                        {(["write", "preview", "split"] as const).map((mode) => (
+                          <Button
+                            key={mode}
+                            type="button"
+                            size="sm"
+                            variant={editorMode === mode ? "secondary" : "ghost"}
+                            aria-pressed={editorMode === mode}
+                            onClick={() => setEditorMode(mode)}
+                            className="h-6 px-2 text-[11px]"
+                          >
+                            {mode === "write"
+                              ? "Write"
+                              : mode === "preview"
+                                ? "Preview"
+                                : "Split"}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    className={cn(
+                      "grid gap-3",
+                      editorMode === "split" && "lg:grid-cols-2",
+                    )}
+                  >
+                    {editorMode !== "preview" && (
+                      <Textarea
+                        ref={contentRef}
+                        id="note-content"
+                        value={form.content}
+                        onChange={(event) => {
+                          markDraftDirty();
+                          setForm((current) => ({
+                            ...current,
+                            content: event.target.value,
+                          }));
+                        }}
+                        onDragEnter={(event) => {
+                          event.preventDefault();
+                          setImageDragActive(true);
+                        }}
+                        onDragOver={(event) => event.preventDefault()}
+                        onDragLeave={() => setImageDragActive(false)}
+                        onDrop={handleImageDrop}
+                        onPaste={handleImagePaste}
+                        placeholder="Write something..."
+                        rows={editorMode === "split" ? 8 : 9}
+                        className={cn(
+                          "min-h-44 w-full font-sans",
+                          editorMode === "split" && "lg:min-h-52",
+                          imageDragActive && "border-surface-accent bg-surface-accent/5",
+                        )}
+                      />
+                    )}
+
+                    {editorMode !== "write" && (
+                      <div
+                        className={cn(
+                          "rounded-lg border bg-background/50 p-3",
+                          editorMode === "preview" && "min-h-52",
+                        )}
+                      >
+                        {editorMode === "split" && (
+                          <p className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                            Preview
+                          </p>
+                        )}
+                        <MarkdownPreview
+                          content={form.content}
+                          className="max-h-56 overflow-auto [&_code]:font-sans [&_pre]:font-sans"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {editorImageIds.length > 0 && (
+                    <div className="rounded-lg border bg-background/40 p-3">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        Attached images · {editorImageIds.length}
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {editorImageIds.map((id) => (
+                          <div
+                            key={id}
+                            className="group relative overflow-hidden rounded-lg border bg-muted"
+                          >
+                            <Image
+                              src={imageUrl(id)}
+                              alt="Attached image"
+                              width={64}
+                              height={64}
+                              unoptimized
+                              className="size-16 object-cover"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void removeEditorImage(id)}
+                              disabled={removingImageId === id}
+                              aria-label="Remove attached image"
+                              className="absolute inset-x-0 bottom-0 bg-background/90 py-0.5 text-[10px] font-medium text-destructive opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none disabled:opacity-100"
+                            >
+                              {removingImageId === id ? "..." : "Remove"}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                    <p>
+                      Markdown supported — headings, lists, images, tables, and
+                      task lists. Paste or drop images into the editor.
+                    </p>
+                    <p className="tabular-nums" aria-live="polite">
+                      {wordCount} word{wordCount === 1 ? "" : "s"} ·{" "}
+                      {form.content.length.toLocaleString()}/20,000
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <p className="mt-3 text-xs text-muted-foreground">
+                <kbd className="font-sans">Ctrl/Cmd + S</kbd> to save ·{" "}
+                <kbd className="font-sans">Esc</kbd> to cancel · drafts save
+                automatically
+              </p>
+            </form>
+        </section>
+
+        <Button
+          ref={drawerToggleRef}
+          type="button"
+          aria-expanded={drawerOpen}
+          aria-controls="note-drawer"
+          onClick={() => (drawerOpen ? closeDrawer() : openDrawer())}
+          className="pointer-events-auto rounded-full bg-surface-accent px-5 text-surface-accent-foreground shadow-lg transition-transform hover:bg-surface-accent/90 active:scale-[0.98] motion-reduce:transition-none"
+        >
+          {drawerOpen ? (
+            <ChevronDownIcon aria-hidden />
+          ) : editingId || formHasContent ? (
+            <PencilIcon aria-hidden />
+          ) : (
+            <PlusIcon aria-hidden />
+          )}
+          {drawerOpen
+            ? "Close editor"
+            : editingId || formHasContent
+              ? "Continue note"
+              : "New note"}
+          {!drawerOpen && <ChevronUpIcon className="opacity-60" aria-hidden />}
+        </Button>
+      </div>
+    </main>
+  );
+}
