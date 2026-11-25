@@ -408,3 +408,13 @@ html.dark[data-contrast="high"] {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Coarse pointers never get hover, so destructive image controls stay visible. */
+@media (pointer: coarse) {
+  .touch-remove-control {
+    opacity: 1 !important;
+    min-height: 2.75rem;
+    padding-block: 0.5rem;
+    font-size: 0.75rem;
+  }
+}

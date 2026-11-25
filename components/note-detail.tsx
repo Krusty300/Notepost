@@ -371,7 +371,7 @@ export function NoteDetail({
                     onClick={() => void removeImage(id)}
                     disabled={removingImageId === id}
                     aria-label="Remove image from note"
-                    className="absolute inset-x-0 bottom-0 bg-background/85 py-1 text-[11px] font-medium text-destructive opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none disabled:opacity-100"
+                    className="touch-remove-control absolute inset-x-0 bottom-0 bg-background/85 py-1 text-[11px] font-medium text-destructive opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none disabled:opacity-100"
                   >
                     {removingImageId === id ? "Removing..." : "Remove"}
                   </button>

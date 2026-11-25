@@ -79,7 +79,7 @@ export function ShortcutsHelp() {
         onClick={() => setOpen((current) => !current)}
       >
         <KeyboardIcon aria-hidden />
-        Shortcuts
+        <span className="hidden sm:inline">Shortcuts</span>
       </Button>
 
       {open &&

@@ -24,6 +24,7 @@ import {
   ClockIcon,
   EllipsisIcon,
   ImagePlusIcon,
+  LogOutIcon,
   PencilIcon,
   PinIcon,
   PlusIcon,
@@ -132,6 +133,7 @@ const DELETE_DELAY_MS = 6000;
 const TOAST_DURATION_MS = 5500;
 const SEARCH_DEBOUNCE_MS = 300;
 const INITIAL_QUERY_KEY = "pinned|0||";
+const GRID_XS_BREAKPOINT = 360;
 const GRID_MD_BREAKPOINT = 768;
 const GRID_XL_BREAKPOINT = 1280;
 const VIRTUAL_OVERSCAN_ROWS = 3;
@@ -217,7 +219,8 @@ function getGridColumns() {
   if (typeof window === "undefined") return 2;
   if (window.innerWidth >= GRID_XL_BREAKPOINT) return 4;
   if (window.innerWidth >= GRID_MD_BREAKPOINT) return 3;
-  return 2;
+  if (window.innerWidth >= GRID_XS_BREAKPOINT) return 2;
+  return 1;
 }
 
 function subscribeToViewport(onStoreChange: () => void) {
@@ -385,7 +388,6 @@ export function NotesApp({
   const previewOpenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressPreviewFocusRef = useRef(false);
-  const suppressActionsFocusRef = useRef(false);
   const actionsTriggerRef = useRef<HTMLElement | null>(null);
   const actionsOpenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const actionsCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -571,12 +573,8 @@ export function NotesApp({
   }, []);
 
   const returnFocusToActions = useCallback(() => {
-    suppressActionsFocusRef.current = true;
     const target = actionsTriggerRef.current ?? actionsAnchor;
     target?.focus({ preventScroll: true });
-    setTimeout(() => {
-      suppressActionsFocusRef.current = false;
-    }, 0);
   }, [actionsAnchor]);
 
   const openDrawer = useCallback(() => {
@@ -1716,15 +1714,6 @@ export function NotesApp({
             scheduleActionsClose();
           }
         }}
-        onFocusCapture={(event) => {
-          if (suppressActionsFocusRef.current) return;
-          actionsTriggerRef.current =
-            event.target instanceof HTMLElement
-              ? event.target
-              : null;
-          closePreview();
-          showActions(note, event.currentTarget);
-        }}
         onBlurCapture={(event) => {
           if (
             !event.currentTarget.contains(
@@ -1800,14 +1789,19 @@ export function NotesApp({
             </div>
 
             <div className="mt-3 flex items-start gap-2.5">
-              <input
-                type="checkbox"
-                checked={selected}
-                onChange={() => toggleSelected(note.id)}
-                aria-label={`Select ${note.title || "Untitled note"}`}
-                className="mt-0.5 size-4 shrink-0 cursor-pointer"
-                style={{ accentColor: "var(--surface-accent)" }}
-              />
+              <label
+                data-note-card-select=""
+                className="-m-3.5 grid size-11 shrink-0 cursor-pointer place-items-center"
+              >
+                <input
+                  type="checkbox"
+                  checked={selected}
+                  onChange={() => toggleSelected(note.id)}
+                  aria-label={`Select ${note.title || "Untitled note"}`}
+                  className="mt-0.5 size-4 cursor-pointer"
+                  style={{ accentColor: "var(--surface-accent)" }}
+                />
+              </label>
               <div className="min-w-0 flex-1">
                 <Link
                   data-note-card-title=""
@@ -1925,9 +1919,9 @@ export function NotesApp({
               {user.name || user.email || "Signed in"}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <AppearanceControls />
-            <Separator orientation="vertical" className="h-5" />
+            <Separator orientation="vertical" className="hidden h-5 sm:block" />
             <Button
               type="button"
               variant="outline"
@@ -1937,23 +1931,30 @@ export function NotesApp({
               onClick={() => setPaletteOpen(true)}
             >
               <SearchIcon aria-hidden />
-              Command palette
+              <span className="hidden sm:inline">Command palette</span>
             </Button>
             <ShortcutsHelp />
             <Button asChild variant="outline" size="sm">
-              <Link href="/notes/trash">
+              <Link href="/notes/trash" aria-label="Trash">
                 <Trash2Icon aria-hidden />
-                Trash
+                <span className="hidden sm:inline">Trash</span>
               </Link>
             </Button>
             <Button asChild variant="outline" size="sm">
-              <Link href="/settings">
+              <Link href="/settings" aria-label="Settings">
                 <SettingsIcon aria-hidden />
-                Settings
+                <span className="hidden sm:inline">Settings</span>
               </Link>
             </Button>
-            <Button type="button" variant="outline" onClick={handleSignOut}>
-              Sign out
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label="Sign out"
+              onClick={handleSignOut}
+            >
+              <LogOutIcon aria-hidden />
+              <span className="hidden sm:inline">Sign out</span>
             </Button>
           </div>
         </header>
@@ -2051,7 +2052,7 @@ export function NotesApp({
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
                 {loadingMore
                   ? "Loading more notes..."
@@ -2059,7 +2060,7 @@ export function NotesApp({
                     ? "Searching notes..."
                     : `${visibleNotes.length} note${visibleNotes.length === 1 ? "" : "s"}`}
               </p>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <Label htmlFor="note-sort" className="text-xs text-muted-foreground">
                   Sort
                 </Label>
@@ -2173,7 +2174,7 @@ export function NotesApp({
 
             {loading && notes.length === 0 ? (
               <div
-                className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4"
+                className="grid grid-cols-1 gap-4 min-[360px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4"
                 aria-hidden
               >
                 {[0, 1, 2, 3].map((item) => (
@@ -2225,7 +2226,7 @@ export function NotesApp({
                 )}
               </div>
             ) : !gridReady ? (
-                <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
+                <div className="grid grid-cols-1 gap-4 min-[360px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
                   {visibleNotes.map(renderNoteCard)}
                 </div>
               ) : (
@@ -2239,7 +2240,7 @@ export function NotesApp({
                       key={row.key}
                       data-index={row.index}
                       ref={virtualizer.measureElement}
-                      className="absolute left-0 top-0 grid w-full grid-cols-2 gap-4 pb-4 md:grid-cols-3 xl:grid-cols-4"
+                      className="absolute left-0 top-0 grid w-full grid-cols-1 gap-4 pb-4 min-[360px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4"
                       style={{
                         transform: `translateY(${row.start - virtualizer.options.scrollMargin}px)`,
                       }}
@@ -2740,7 +2741,7 @@ export function NotesApp({
                               onClick={() => void removeEditorImage(id)}
                               disabled={removingImageId === id}
                               aria-label="Remove attached image"
-                              className="absolute inset-x-0 bottom-0 bg-background/90 py-0.5 text-[10px] font-medium text-destructive opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none disabled:opacity-100"
+                              className="touch-remove-control absolute inset-x-0 bottom-0 bg-background/90 py-0.5 text-[10px] font-medium text-destructive opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none disabled:opacity-100"
                             >
                               {removingImageId === id ? "..." : "Remove"}
                             </button>

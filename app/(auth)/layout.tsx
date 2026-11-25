@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { SparklesIcon } from "lucide-react";
+import { ArrowLeftIcon, SparklesIcon } from "lucide-react";
 
 import { AppearanceControls } from "@/components/appearance-controls";
 import { Logo } from "@/components/logo";
@@ -65,18 +65,20 @@ export default async function AuthLayout({
       </aside>
 
       <div className="pointer-events-none relative z-10 flex flex-1 flex-col lg:pointer-events-auto lg:border-l lg:bg-background">
-        <header className="pointer-events-auto flex items-center justify-between px-4 pt-4 md:px-8">
+        <header className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 px-4 pt-4 md:px-8">
           <Link href="/" className="lg:hidden">
             <Logo />
           </Link>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             <AppearanceControls />
-            <Separator orientation="vertical" className="h-5" />
+            <Separator orientation="vertical" className="hidden h-5 sm:block" />
             <Link
               href="/"
-              className="rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
+              aria-label="Back home"
+              className="inline-flex size-9 items-center justify-center rounded-md text-sm text-muted-foreground transition-colors hover:text-foreground sm:size-auto sm:px-3 sm:py-2"
             >
-              Back home
+              <ArrowLeftIcon className="size-4 sm:hidden" aria-hidden />
+              <span className="hidden sm:inline">Back home</span>
             </Link>
           </div>
         </header>
