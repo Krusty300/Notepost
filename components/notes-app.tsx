@@ -9,6 +9,8 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type FocusEventHandler,
+  type PointerEventHandler,
 } from "react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import Image from "next/image";
@@ -16,8 +18,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   BookOpenIcon,
+  CalendarIcon,
   ChevronDownIcon,
   ChevronUpIcon,
+  ClockIcon,
   EllipsisIcon,
   ImagePlusIcon,
   PencilIcon,
@@ -131,8 +135,9 @@ const INITIAL_QUERY_KEY = "pinned|0||";
 const GRID_MD_BREAKPOINT = 768;
 const GRID_XL_BREAKPOINT = 1280;
 const VIRTUAL_OVERSCAN_ROWS = 3;
-const COVER_ROW_ESTIMATE = 416;
-const TEXT_ROW_ESTIMATE = 240;
+// 22rem card + a 1rem row gutter. The virtualizer measures each row after mount,
+// but a close estimate keeps the first paint steady while cards hydrate.
+const NOTE_ROW_ESTIMATE = 368;
 
 const FORMAT_ACTIONS = [
   {
@@ -708,13 +713,7 @@ export function NotesApp({
     enabled: gridReady && rowCount > 0,
     overscan: VIRTUAL_OVERSCAN_ROWS,
     scrollMargin: gridScrollMargin,
-    estimateSize: (index) => {
-      const start = index * gridColumns;
-      const hasCover = visibleNotes
-        .slice(start, start + gridColumns)
-        .some((note) => extractImageIds(note.content).length > 0);
-      return hasCover ? COVER_ROW_ESTIMATE : TEXT_ROW_ESTIMATE;
-    },
+    estimateSize: () => NOTE_ROW_ESTIMATE,
     getItemKey: (index) => visibleNotes[index * gridColumns]?.id ?? index,
   });
 
@@ -1662,141 +1661,42 @@ export function NotesApp({
       )
       .trim();
     const words = countWords(readableContent);
-    const preview = readableContent.slice(0, 600);
+    const readingMinutes = Math.max(1, Math.ceil(words / 220));
+    const preview = readableContent.slice(0, 700);
     const coverImageId = imageIds[0];
     const actionsOpen = expandedActionsId === note.id;
+    const noteHref = `/notes/${note.id}`;
 
-    const heading = (
-      <div className="flex items-start gap-3">
-        <input
-          type="checkbox"
-          checked={selected}
-          onChange={() => toggleSelected(note.id)}
-          aria-label={`Select ${note.title || "Untitled note"}`}
-          className={cn(
-            "mt-1 size-4 shrink-0 cursor-pointer",
-            coverImageId && "bg-white/90",
-          )}
-          style={{ accentColor: "var(--surface-accent)" }}
-        />
-        <div className="min-w-0 flex-1">
-          <Link
-            href={`/notes/${note.id}`}
-            onPointerEnter={(event) => {
-              if (event.pointerType === "mouse") {
-                closeActions();
-                schedulePreviewOpen(note, event.currentTarget);
-              }
-            }}
-            onPointerLeave={(event) => {
-              if (event.pointerType === "mouse") {
-                schedulePreviewClose();
-              }
-            }}
-            onFocus={(event) => {
-              if (suppressPreviewFocusRef.current) return;
-              closeActions();
-              openPreview(
-                note,
-                event.currentTarget,
-                event.currentTarget.matches(":focus-visible"),
-              );
-            }}
-            onBlur={() => schedulePreviewClose()}
-            onClick={closePreview}
-            className={cn(
-              "line-clamp-2 break-words font-sans font-semibold leading-snug hover:text-surface-accent focus-visible:underline",
-              coverImageId
-                ? "pr-2 text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.7)]"
-                : "pr-16",
-            )}
-          >
-            {note.title}
-          </Link>
-          <p
-            className={cn(
-              "mt-1 text-[11px]",
-              coverImageId
-                ? "text-white/75"
-                : "text-muted-foreground",
-            )}
-            title={new Date(note.updatedAt).toLocaleString()}
-            suppressHydrationWarning
-          >
-            Updated {formatRelativeDate(note.updatedAt)}
-          </p>
-        </div>
-      </div>
-    );
-
-    const previewBlock = (
-      <div
-        className={cn(
-          "pointer-events-none relative mt-3 min-h-0 overflow-hidden",
-          coverImageId ? "max-h-11" : "max-h-24",
-        )}
-      >
-        {preview ? (
-          <MarkdownPreview
-            content={preview}
-            className={cn(
-              "text-sm [&>blockquote]:line-clamp-2 [&>h1]:line-clamp-2 [&>h2]:line-clamp-2 [&>h3]:line-clamp-2 [&>ol]:line-clamp-2 [&>p]:line-clamp-2 [&>pre]:line-clamp-2 [&>ul]:line-clamp-2",
-              coverImageId
-                ? "text-white/90 [text-shadow:0_1px_2px_rgba(0,0,0,0.8)] [&_a]:text-white"
-                : "text-muted-foreground [&>p]:line-clamp-3",
-            )}
-          />
-        ) : (
-          <p
-            className={cn(
-              "text-sm italic",
-              coverImageId
-                ? "text-white/70"
-                : "text-muted-foreground",
-            )}
-          >
-            No content yet.
-          </p>
-        )}
-        <div
-          className={cn(
-            "absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t",
-            coverImageId ? "from-black/70" : "from-card",
-          )}
-        />
-      </div>
-    );
-
-    const tagsBlock =
-      note.tags.length > 0 ? (
-        <div className="mt-3 flex flex-wrap items-center gap-1.5 overflow-hidden">
-          {note.tags.slice(0, 3).map((tag) => (
-            <Badge
-              key={tag}
-              variant="secondary"
-              className={cn(
-                "max-w-[8.5rem] truncate rounded-full text-[11px]",
-                coverImageId &&
-                  "border border-white/25 bg-white/15 text-white",
-              )}
-            >
-              #{tag}
-            </Badge>
-          ))}
-          {note.tags.length > 3 && (
-            <span
-              className={cn(
-                "shrink-0 text-[11px]",
-                coverImageId
-                  ? "text-white/75"
-                  : "text-muted-foreground",
-              )}
-            >
-              +{note.tags.length - 3}
-            </span>
-          )}
-        </div>
-      ) : null;
+    const handlePreviewPointerEnter: PointerEventHandler<HTMLAnchorElement> = (
+      event,
+    ) => {
+      if (event.pointerType !== "mouse") return;
+      closeActions();
+      schedulePreviewOpen(note, event.currentTarget);
+    };
+    const handlePreviewPointerLeave: PointerEventHandler<HTMLAnchorElement> = (
+      event,
+    ) => {
+      if (event.pointerType === "mouse") schedulePreviewClose();
+    };
+    const handlePreviewFocus: FocusEventHandler<HTMLAnchorElement> = (
+      event,
+    ) => {
+      if (suppressPreviewFocusRef.current) return;
+      closeActions();
+      openPreview(
+        note,
+        event.currentTarget,
+        event.currentTarget.matches(":focus-visible"),
+      );
+    };
+    const previewLinkProps = {
+      onPointerEnter: handlePreviewPointerEnter,
+      onPointerLeave: handlePreviewPointerLeave,
+      onFocus: handlePreviewFocus,
+      onBlur: schedulePreviewClose,
+      onClick: closePreview,
+    };
 
     return (
       <Card
@@ -1830,14 +1730,13 @@ export function NotesApp({
           }
         }}
         className={cn(
-          "surface-shadow group relative flex flex-col gap-0 overflow-hidden rounded-2xl border-0 bg-card/90 p-0 backdrop-blur-sm transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-2xl motion-reduce:transition-none motion-reduce:hover:translate-y-0",
-          coverImageId && "h-[25rem]",
+          "group relative flex h-[22rem] min-w-0 flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 text-card-foreground shadow-sm transition duration-200 ease-out hover:-translate-y-0.5 hover:border-surface-accent/40 hover:shadow-xl motion-reduce:transition-none motion-reduce:hover:translate-y-0",
           note.pinned && "ring-1 ring-surface-accent/30",
           selected && "ring-2 ring-surface-accent/50",
         )}
       >
         {coverImageId && (
-          <div className="absolute inset-0 overflow-hidden">
+          <div className="relative aspect-[16/8] w-full shrink-0 overflow-hidden border-b bg-muted">
             <Image
               src={imageUrl(coverImageId)}
               alt={`Image attached to ${note.title}`}
@@ -1847,76 +1746,127 @@ export function NotesApp({
               sizes="(min-width: 1280px) 25vw, (min-width: 768px) 33vw, 50vw"
               className="object-cover transition duration-300 group-hover:scale-[1.04] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
             />
-            <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-black/25 to-black/90" />
             {imageIds.length > 1 && (
-              <span className="absolute left-3 top-3 z-20 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm">
+              <span className="absolute bottom-2 right-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm">
                 +{imageIds.length - 1} more
               </span>
             )}
           </div>
         )}
 
-        {note.pinned && (
-          <span className="absolute right-0 top-0 z-20 rounded-bl-lg bg-surface-accent px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-surface-accent-foreground shadow-sm">
-            Pinned
-          </span>
-        )}
+        <CardContent className="flex min-h-0 flex-1 flex-col p-0">
+          <div className="flex min-h-0 flex-1 flex-col p-4">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {note.pinned && (
+                <Badge variant="secondary" className="rounded-full">
+                  <PinIcon className="size-3" aria-hidden />
+                  Pinned
+                </Badge>
+              )}
+              {note.tags.slice(0, 3).map((tag) => (
+                <Badge
+                  key={tag}
+                  variant="outline"
+                  className="max-w-[8.5rem] truncate rounded-full text-[11px]"
+                >
+                  #{tag}
+                </Badge>
+              ))}
+              {note.tags.length > 3 && (
+                <span className="shrink-0 text-[11px] text-muted-foreground">
+                  +{note.tags.length - 3}
+                </span>
+              )}
+            </div>
 
-        <CardContent
-          className={cn(
-            "z-10 p-0",
-            coverImageId
-              ? "absolute inset-x-0 bottom-0"
-              : "relative flex min-h-0 flex-1 flex-col",
-          )}
-        >
-          {coverImageId ? (
-            <div className="flex flex-col bg-gradient-to-t from-black/95 via-black/80 to-transparent px-5 pb-14 pt-16">
-              {heading}
-              {previewBlock}
-              {tagsBlock}
-              <div className="mt-auto pt-3">
-                <p className="text-[11px] text-white/75">
-                  {words} word{words === 1 ? "" : "s"}
-                </p>
+            <div className="mt-3 flex items-start gap-2.5">
+              <input
+                type="checkbox"
+                checked={selected}
+                onChange={() => toggleSelected(note.id)}
+                aria-label={`Select ${note.title || "Untitled note"}`}
+                className="mt-0.5 size-4 shrink-0 cursor-pointer"
+                style={{ accentColor: "var(--surface-accent)" }}
+              />
+              <div className="min-w-0 flex-1">
+                <Link
+                  href={noteHref}
+                  {...previewLinkProps}
+                  className="block line-clamp-2 break-words font-sans text-base font-semibold leading-snug tracking-tight hover:text-surface-accent focus-visible:underline"
+                >
+                  {note.title}
+                </Link>
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <ClockIcon className="size-3.5" aria-hidden />
+                    {words} word{words === 1 ? "" : "s"} · {readingMinutes} min
+                    read
+                  </span>
+                  <span
+                    className="inline-flex items-center gap-1.5"
+                    title={new Date(note.updatedAt).toLocaleString()}
+                    suppressHydrationWarning
+                  >
+                    <CalendarIcon className="size-3.5" aria-hidden />
+                    Updated {formatRelativeDate(note.updatedAt)}
+                  </span>
+                </div>
               </div>
             </div>
-          ) : (
-            <div className="flex min-h-0 flex-1 flex-col px-6 pb-14 pt-5">
-              {heading}
-              {previewBlock}
-              {tagsBlock}
-              <div className="mt-auto pt-4">
-                <p className="text-[11px] text-muted-foreground">
-                  {words} word{words === 1 ? "" : "s"}
+
+            <div className="relative mt-3 min-h-0 flex-1 overflow-hidden">
+              {preview ? (
+                <MarkdownPreview
+                  content={preview}
+                  className="text-sm [&>blockquote]:line-clamp-2 [&>h1]:line-clamp-2 [&>h2]:line-clamp-2 [&>h3]:line-clamp-2 [&>ol]:line-clamp-3 [&>p]:line-clamp-4 [&>pre]:line-clamp-3 [&>ul]:line-clamp-3"
+                />
+              ) : (
+                <p className="text-sm italic text-muted-foreground">
+                  No content yet.
                 </p>
-              </div>
+              )}
+              {preview && (
+                <div
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-card"
+                  aria-hidden
+                />
+              )}
             </div>
-          )}
+
+            <div className="mt-3 flex shrink-0 items-center gap-2 border-t pt-3">
+              <Link
+                href={noteHref}
+                {...previewLinkProps}
+                className="inline-flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-surface-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <BookOpenIcon className="size-3.5 shrink-0" aria-hidden />
+                <span className="truncate">Open note</span>
+              </Link>
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  closePreview();
+                  actionsTriggerRef.current = event.currentTarget;
+                  const card = event.currentTarget.closest(
+                    '[data-slot="card"]',
+                  ) as HTMLElement | null;
+                  if (card) showActions(note, card, true);
+                }}
+                aria-label={`Show actions for ${note.title || "Untitled note"}`}
+                aria-haspopup="dialog"
+                aria-expanded={actionsOpen}
+                className={cn(
+                  "relative z-30 inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-border/70 bg-background/95 text-foreground shadow-sm backdrop-blur transition-opacity duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+                  "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100",
+                  actionsOpen && "opacity-100",
+                )}
+              >
+                <EllipsisIcon className="size-4" aria-hidden />
+              </button>
+            </div>
+          </div>
         </CardContent>
-
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation();
-            closePreview();
-            actionsTriggerRef.current = event.currentTarget;
-            const card = event.currentTarget.closest(
-              '[data-slot="card"]',
-            ) as HTMLElement | null;
-            if (card) showActions(note, card, true);
-          }}
-          aria-label={`Show actions for ${note.title || "Untitled note"}`}
-          aria-haspopup="dialog"
-          aria-expanded={actionsOpen}
-          className={cn(
-            "absolute bottom-3 right-3 z-30 flex size-9 items-center justify-center rounded-full border border-border/70 bg-background/95 text-foreground shadow-xl backdrop-blur transition-opacity duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
-            "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100",
-            actionsOpen && "opacity-100",
-          )}
-        >
-          <EllipsisIcon className="size-4" aria-hidden />
-        </button>
       </Card>
     );
   }
@@ -2190,7 +2140,7 @@ export function NotesApp({
 
             {loading && notes.length === 0 ? (
               <div
-                className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4"
+                className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4"
                 aria-hidden
               >
                 {[0, 1, 2, 3].map((item) => (
@@ -2242,7 +2192,7 @@ export function NotesApp({
                 )}
               </div>
             ) : !gridReady ? (
-                <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4">
+                <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
                   {visibleNotes.map(renderNoteCard)}
                 </div>
               ) : (
@@ -2256,7 +2206,7 @@ export function NotesApp({
                       key={row.key}
                       data-index={row.index}
                       ref={virtualizer.measureElement}
-                      className="absolute left-0 top-0 grid w-full grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4"
+                      className="absolute left-0 top-0 grid w-full grid-cols-2 gap-4 pb-4 md:grid-cols-3 xl:grid-cols-4"
                       style={{
                         transform: `translateY(${row.start - virtualizer.options.scrollMargin}px)`,
                       }}

@@ -12,8 +12,8 @@ A free, full-stack notes app built with:
 
 - Email/password authentication with protected `/notes`, `/notes/:id`, `/settings`, and owner-only preview routes (public preview requires a valid share token)
 - Floating desktop editor popover for creating and editing notes, with a mobile bottom-drawer fallback, draft persistence, and shortcuts
-- Note cards with sanitized Markdown excerpts, relative dates, hover/selected states, and bulk selection
-- Title-anchored hover/focus preview popovers with metadata, an image cover, Markdown excerpt, and an **Open full note** link
+- Note cards built like the preview popover: bordered surface, image cover, badge row, title/meta, clipped Markdown excerpt, and a footer with an **Open note** link and actions; even 1rem gutters keep rows separated
+- Title-anchored hover/focus preview popovers that extend the same card anatomy with richer metadata, an image cover, Markdown excerpt, and an **Open full note** link
 - Tokenized public share links with optional expiry, rotation, and revocation from the note detail page
 - Public `/notes/:id/preview?token=...` page with token-scoped image access; the same route stays owner-only when opened without a token
 - Dedicated note detail view with rendered Markdown, pin/edit/preview/share/copy/download actions, trash confirmation, and version history
@@ -119,7 +119,7 @@ Open `http://localhost:3000`, register an account, and start writing notes.
 
 ## Testing
 
-Vitest covers validation defaults, tag normalization/merge helpers, template and slash-command helpers, backup parsing, image-reference helpers, import conflict resolution, NDJSON stream framing, and one-at-a-time streaming conflict resolution. Playwright covers pin/trash/undo/bulk flows, trash restore and permanent deletion, revision history, tag rename/merge, the command palette, templates, slash commands, inline formatting, orphan-image cleanup, import preview strategies, backups, cron authentication, user-scoped images, public share links, search filters, virtualized grid rendering, lazy cover images, streaming export/import, axe WCAG A/AA checks (including the new dialogs), keyboard focus behavior, security headers, and the health endpoint.
+Vitest covers validation defaults, tag normalization/merge helpers, template and slash-command helpers, backup parsing, image-reference helpers, import conflict resolution, NDJSON stream framing, and one-at-a-time streaming conflict resolution. Playwright covers pin/trash/undo/bulk flows, trash restore and permanent deletion, revision history, tag rename/merge, the command palette, templates, slash commands, inline formatting, orphan-image cleanup, import preview strategies, backups, cron authentication, user-scoped images, public share links, search filters, virtualized grid rendering, note-card spacing and preview continuity, lazy cover images, streaming export/import, axe WCAG A/AA checks (including the new dialogs), keyboard focus behavior, security headers, and the health endpoint.
 
 Playwright uses a separate `notes_e2e` database so it never touches your notes. Create it once:
 
