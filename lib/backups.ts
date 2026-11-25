@@ -4,6 +4,7 @@ import {
   SCHEDULED_BACKUP_LIMIT,
   type BackupMeta,
 } from "@/lib/notes-shared";
+import { getNotebooks } from "@/lib/notebook-query";
 import {
   NOTES_BACKUP_VERSION,
   type ImportedNote,
@@ -29,7 +30,10 @@ export function serializeBackup(backup: Backup): BackupMeta {
   };
 }
 
-function backupNote(note: NoteRow): ImportedNote {
+function backupNote(
+  note: NoteRow,
+  notebookNames: Map<string, string>,
+): ImportedNote {
   const serialized = serializeNote(note);
 
   return {
@@ -37,6 +41,9 @@ function backupNote(note: NoteRow): ImportedNote {
     content: serialized.content,
     tags: serialized.tags,
     pinned: serialized.pinned,
+    ...(serialized.notebookId && notebookNames.has(serialized.notebookId)
+      ? { notebook: notebookNames.get(serialized.notebookId) }
+      : {}),
     createdAt: serialized.createdAt,
     updatedAt: serialized.updatedAt,
     ...(serialized.deletedAt ? { deletedAt: serialized.deletedAt } : {}),
@@ -62,7 +69,7 @@ function backupImage(image: {
 }
 
 export async function buildNotesBackup(userId: string): Promise<NotesBackup> {
-  const [notes, images] = await queryLog("backup.build", () =>
+  const [notes, images, notebooks] = await queryLog("backup.build", () =>
     Promise.all([
       prisma.note.findMany({
         where: { userId },
@@ -72,14 +79,17 @@ export async function buildNotesBackup(userId: string): Promise<NotesBackup> {
         where: { userId },
         orderBy: { createdAt: "desc" },
       }),
+      getNotebooks(userId),
     ]),
   );
+  const names = new Map(notebooks.map((notebook) => [notebook.id, notebook.name]));
 
   return {
     app: "notes",
     version: NOTES_BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
-    notes: notes.map(backupNote),
+    notebooks: notebooks.map((notebook) => notebook.name),
+    notes: notes.map((note) => backupNote(note, names)),
     images: images.map(backupImage),
   };
 }
@@ -108,9 +118,14 @@ export function streamNotesBackup(
     async start(controller) {
       try {
         const exportedAt = new Date().toISOString();
+        const notebooks = await getNotebooks(userId);
+        const notebookNames = new Map(
+          notebooks.map((notebook) => [notebook.id, notebook.name]),
+        );
+
         write(
           controller,
-          `{"app":"notes","version":${NOTES_BACKUP_VERSION},"exportedAt":${JSON.stringify(exportedAt)},"notes":[`,
+          `{"app":"notes","version":${NOTES_BACKUP_VERSION},"exportedAt":${JSON.stringify(exportedAt)},"notebooks":${JSON.stringify(notebooks.map((notebook) => notebook.name))},"notes":[`,
         );
 
         let lastNoteId = "";
@@ -135,7 +150,7 @@ export function streamNotesBackup(
           for (const note of notes) {
             write(
               controller,
-              `${noteCount === 0 ? "" : ","}${JSON.stringify(backupNote(note))}`,
+              `${noteCount === 0 ? "" : ","}${JSON.stringify(backupNote(note, notebookNames))}`,
             );
             noteCount += 1;
           }

@@ -9,10 +9,12 @@ import {
   importedNoteSchema,
 } from "@/lib/notes-files";
 import { MAX_IMAGE_BYTES, type BackupImage } from "@/lib/images-shared";
+import { MAX_NOTEBOOKS } from "@/lib/notes-shared";
 
 export const importRequestSchema = z.object({
   mode: z.enum(["merge", "replace"]).default("merge"),
   conflictStrategy: z.enum([...IMPORT_CONFLICT_STRATEGIES]).default("skip"),
+  notebooks: z.array(z.string().max(120)).max(MAX_NOTEBOOKS).default([]),
   notes: z.array(importedNoteSchema).min(1).max(MAX_IMPORT_NOTES),
   images: z.array(backupImageSchema).max(MAX_IMPORT_IMAGES).optional(),
 });

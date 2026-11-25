@@ -3,6 +3,11 @@ import { NextResponse } from "next/server";
 import { extractImageIds, remapImageReferences } from "@/lib/images-shared";
 import { resolveImportNotes } from "@/lib/import-conflicts";
 import {
+  ensureNotebooks,
+  getNotebooks,
+  notebookLookupKey,
+} from "@/lib/notebook-query";
+import {
   importRequestSchema,
   validateImportImages,
 } from "@/lib/import-request";
@@ -29,12 +34,19 @@ export async function POST(request: Request) {
     );
   }
 
-  const { mode, conflictStrategy, notes, images = [] } = parsed.data;
+  const { mode, conflictStrategy, notebooks, notes, images = [] } = parsed.data;
   const imageError = validateImportImages(images);
 
   if (imageError) {
     return NextResponse.json({ error: imageError }, { status: 413 });
   }
+
+  const notebookIds = await ensureNotebooks(user.id, [
+    ...notebooks,
+    ...notes.map((note) => note.notebook),
+  ]);
+  const notebookIdFor = (notebook: string | null | undefined) =>
+    notebook ? notebookIds.get(notebookLookupKey(notebook)) ?? null : null;
 
   const existing = await queryLog("import.existing", () =>
     prisma.note.findMany({
@@ -93,8 +105,16 @@ export async function POST(request: Request) {
 
       await createRevision(tx, current);
 
-      const { title, content, tags, pinned, createdAt, updatedAt, deletedAt } =
-        update.note;
+      const {
+        title,
+        content,
+        tags,
+        pinned,
+        notebook,
+        createdAt,
+        updatedAt,
+        deletedAt,
+      } = update.note;
 
       await tx.note.update({
         where: { id: update.id },
@@ -103,6 +123,7 @@ export async function POST(request: Request) {
           content: remapImageReferences(content, imageIdMap),
           tags,
           pinned,
+          notebookId: notebookIdFor(notebook),
           ...(createdAt ? { createdAt: new Date(createdAt) } : {}),
           ...(updatedAt ? { updatedAt: new Date(updatedAt) } : {}),
           ...(deletedAt ? { deletedAt: new Date(deletedAt) } : { deletedAt: null }),
@@ -117,6 +138,7 @@ export async function POST(request: Request) {
           content: remapImageReferences(note.content, imageIdMap),
           tags: note.tags,
           pinned: note.pinned,
+          notebookId: notebookIdFor(note.notebook),
           userId: user.id,
           ...(note.createdAt ? { createdAt: new Date(note.createdAt) } : {}),
           ...(note.updatedAt ? { updatedAt: new Date(note.updatedAt) } : {}),
@@ -139,5 +161,6 @@ export async function POST(request: Request) {
     mode,
     conflictStrategy,
     tags: await getNoteTags(user.id),
+    notebooks: await getNotebooks(user.id),
   });
 }

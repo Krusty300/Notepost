@@ -1,16 +1,34 @@
 import { z } from "zod";
 
-import { SHARE_EXPIRIES } from "@/lib/notes-shared";
+import {
+  MAX_NOTEBOOK_NAME_LENGTH,
+  normalizeNotebookName,
+  SHARE_EXPIRIES,
+} from "@/lib/notes-shared";
 import {
   MAX_TAG_LENGTH,
   normalizeTagValue,
 } from "@/lib/tag-manager";
+
+export const notebookNameSchema = z
+  .string()
+  .max(MAX_NOTEBOOK_NAME_LENGTH * 2)
+  .transform(normalizeNotebookName)
+  .refine((value) => value.length > 0, {
+    message: "Notebook name is required",
+  })
+  .refine((value) => value.length <= MAX_NOTEBOOK_NAME_LENGTH, {
+    message: `Notebook name must be ${MAX_NOTEBOOK_NAME_LENGTH} characters or fewer`,
+  });
+
+export const notebookIdSchema = z.string().trim().min(1).max(100);
 
 const noteFields = z.object({
   title: z.string().trim().min(1, "Title is required").max(200),
   content: z.string().max(20_000),
   tags: z.array(z.string().trim().min(1).max(30)).max(10),
   pinned: z.boolean(),
+  notebookId: notebookIdSchema.nullable(),
 });
 
 export const noteSchema = z.object({
@@ -18,6 +36,7 @@ export const noteSchema = z.object({
   content: noteFields.shape.content.default(""),
   tags: noteFields.shape.tags.default([]),
   pinned: noteFields.shape.pinned.default(false),
+  notebookId: noteFields.shape.notebookId.default(null),
 });
 
 // PATCH requests must only write fields the caller actually sent. Deriving this
@@ -28,6 +47,16 @@ export const noteUpdateSchema = noteFields.partial().refine(
 );
 
 export type NoteInput = z.infer<typeof noteSchema>;
+
+export const notebookCreateSchema = z.object({
+  name: notebookNameSchema,
+});
+
+export const notebookUpdateSchema = z.object({
+  name: notebookNameSchema,
+});
+
+export type NotebookInput = z.infer<typeof notebookCreateSchema>;
 
 export const tagEditSchema = z
   .object({

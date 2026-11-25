@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
 
+import {
+  NotebookNotFoundError,
+  resolveNotebookId,
+} from "@/lib/notebook-query";
 import { getCurrentUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createRevision, hasMeaningfulUpdate } from "@/lib/revisions";
@@ -54,20 +58,36 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     );
   }
 
-  const note = await prisma.$transaction(async (tx) => {
-    const updated = await tx.note.update({
-      where: { id },
-      data: parsed.data,
+  try {
+    const notebookId =
+      parsed.data.notebookId === undefined
+        ? undefined
+        : await resolveNotebookId(user.id, parsed.data.notebookId);
+    const data = {
+      ...parsed.data,
+      ...(notebookId === undefined ? {} : { notebookId }),
+    };
+
+    const note = await prisma.$transaction(async (tx) => {
+      const updated = await tx.note.update({
+        where: { id },
+        data,
+      });
+
+      if (hasMeaningfulUpdate(existing, data)) {
+        await createRevision(tx, existing);
+      }
+
+      return updated;
     });
 
-    if (hasMeaningfulUpdate(existing, parsed.data)) {
-      await createRevision(tx, existing);
+    return NextResponse.json(note);
+  } catch (error) {
+    if (error instanceof NotebookNotFoundError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
     }
-
-    return updated;
-  });
-
-  return NextResponse.json(note);
+    throw error;
+  }
 }
 
 export async function DELETE(_request: Request, { params }: RouteContext) {

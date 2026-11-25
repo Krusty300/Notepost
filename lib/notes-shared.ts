@@ -1,6 +1,23 @@
 export const NOTE_PAGE_SIZE = 12;
 export const NOTES_DRAFT_KEY = "notes-app:draft";
 
+export const UNORGANIZED_NOTEBOOK = "unorganized";
+export const ALL_NOTEBOOKS = "all";
+export const MAX_NOTEBOOK_NAME_LENGTH = 60;
+export const MAX_NOTEBOOKS = 100;
+
+export function normalizeNotebookName(value: string) {
+  return value.trim().replace(/\s+/g, " ");
+}
+
+export function notebookFilterValue(notebookId: string | null | undefined) {
+  return notebookId || UNORGANIZED_NOTEBOOK;
+}
+
+export function isUnorganizedFilter(value: string) {
+  return value === UNORGANIZED_NOTEBOOK;
+}
+
 export const SHARE_EXPIRIES = ["never", "1d", "7d", "30d"] as const;
 export type ShareExpiry = (typeof SHARE_EXPIRIES)[number];
 
@@ -47,12 +64,21 @@ export const NOTE_SORTS = ["pinned", "updated", "created", "title"] as const;
 
 export type NoteSort = (typeof NOTE_SORTS)[number];
 
+export type Notebook = {
+  id: string;
+  name: string;
+  noteCount: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type Note = {
   id: string;
   title: string;
   content: string;
   tags: string[];
   pinned: boolean;
+  notebookId: string | null;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;
@@ -62,6 +88,15 @@ export type NotesPageResponse = {
   notes: Note[];
   nextCursor: string | null;
   tags: string[];
+  notebooks: Notebook[];
+};
+
+export type NotebooksResponse = {
+  notebooks: Notebook[];
+};
+
+export type NotebookMutationResponse = NotebooksResponse & {
+  notebook: Notebook;
 };
 
 export const REVISION_LIMIT = 30;
@@ -107,6 +142,7 @@ export const BULK_ACTIONS = [
   "unpin",
   "addTag",
   "removeTag",
+  "moveToNotebook",
   "delete",
 ] as const;
 
@@ -115,6 +151,7 @@ export type BulkAction = (typeof BULK_ACTIONS)[number];
 export type BulkNotesResponse = {
   notes: Note[];
   tags: string[];
+  notebooks: Notebook[];
 };
 
 export type TagEditResponse = {

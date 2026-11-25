@@ -34,6 +34,7 @@ export default async function NotesPage() {
       }}
       initialNotes={initialPage.notes}
       initialTags={initialPage.tags}
+      initialNotebooks={initialPage.notebooks}
       initialNextCursor={initialPage.nextCursor}
     />
   );

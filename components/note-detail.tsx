@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeftIcon,
+  BookOpenIcon,
   CalendarIcon,
   CheckIcon,
   ClockIcon,
@@ -35,6 +36,7 @@ import { extractImageIds, imageUrl, stripImageReferences } from "@/lib/images-sh
 
 type NoteDetailProps = {
   note: Note;
+  notebookName: string | null;
   shareActive: boolean;
   shareExpiresAt: string | null;
 };
@@ -54,6 +56,7 @@ function downloadFile(contents: string, filename: string) {
 
 export function NoteDetail({
   note,
+  notebookName,
   shareActive,
   shareExpiresAt,
 }: NoteDetailProps) {
@@ -102,6 +105,7 @@ export function NoteDetail({
           title: current.title,
           content: current.content,
           tags: current.tags.join(", "),
+          notebookId: current.notebookId,
           editingId: current.id,
         }),
       );
@@ -291,6 +295,12 @@ export function NoteDetail({
 
         <article className="surface-shadow rounded-2xl border bg-card/95 p-6 backdrop-blur-sm sm:p-10">
           <div className="flex flex-wrap items-center gap-2">
+            {notebookName && (
+              <Badge variant="outline" className="rounded-full">
+                <BookOpenIcon className="size-3" aria-hidden />
+                {notebookName}
+              </Badge>
+            )}
             {current.pinned && (
               <Badge variant="secondary" className="rounded-full">
                 <PinIcon className="size-3" aria-hidden />

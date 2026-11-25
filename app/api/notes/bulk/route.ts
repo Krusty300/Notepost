@@ -3,6 +3,11 @@ import { z } from "zod";
 
 import type { Note as PrismaNote } from "@/generated/prisma/client";
 import {
+  getNotebooks,
+  NotebookNotFoundError,
+  resolveNotebookId,
+} from "@/lib/notebook-query";
+import {
   getNoteTags,
   serializeNote,
 } from "@/lib/notes-query";
@@ -19,6 +24,7 @@ const bulkNotesSchema = z
     ids: z.array(z.string().min(1)).min(1).max(200),
     action: z.enum([...BULK_ACTIONS]),
     tag: z.string().trim().min(1).max(30).optional(),
+    notebookId: z.string().trim().min(1).max(100).nullable().optional(),
   })
   .refine(
     (value) =>
@@ -26,6 +32,15 @@ const bulkNotesSchema = z
         ? true
         : Boolean(value.tag),
     { message: "A tag is required for tag actions", path: ["tag"] },
+  )
+  .refine(
+    (value) =>
+      value.action !== "moveToNotebook" ||
+      Object.prototype.hasOwnProperty.call(value, "notebookId"),
+    {
+      message: "A notebook is required for move actions",
+      path: ["notebookId"],
+    },
   );
 
 export async function POST(request: Request) {
@@ -48,6 +63,18 @@ export async function POST(request: Request) {
   const ids = Array.from(new Set(parsed.data.ids));
   const { action } = parsed.data;
   const tag = parsed.data.tag?.replace(/^#/, "") || undefined;
+  let notebookId: string | null | undefined;
+
+  if (action === "moveToNotebook") {
+    try {
+      notebookId = await resolveNotebookId(user.id, parsed.data.notebookId ?? null);
+    } catch (error) {
+      if (error instanceof NotebookNotFoundError) {
+        return NextResponse.json({ error: error.message }, { status: 400 });
+      }
+      throw error;
+    }
+  }
 
   const notes = await prisma.note.findMany({
     where: { id: { in: ids }, userId: user.id, deletedAt: null },
@@ -68,6 +95,15 @@ export async function POST(request: Request) {
     await prisma.note.updateMany({
       where: { id: { in: ids }, userId: user.id, deletedAt: null },
       data: { deletedAt: new Date() },
+    });
+  } else if (action === "moveToNotebook") {
+    await prisma.note.updateMany({
+      where: { id: { in: ids }, userId: user.id, deletedAt: null },
+      data: { notebookId: notebookId ?? null },
+    });
+
+    updatedNotes = await prisma.note.findMany({
+      where: { id: { in: ids }, userId: user.id, deletedAt: null },
     });
   } else if (tag) {
     updatedNotes = await prisma.$transaction(async (tx) => {
@@ -98,6 +134,7 @@ export async function POST(request: Request) {
   const response: BulkNotesResponse = {
     notes: updatedNotes.map(serializeNote),
     tags: await getNoteTags(user.id),
+    notebooks: await getNotebooks(user.id),
   };
 
   return NextResponse.json(response);

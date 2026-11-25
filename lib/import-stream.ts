@@ -5,6 +5,7 @@ import type { ImportedNote } from "@/lib/notes-files";
 export type StreamImportMeta = {
   mode: "merge" | "replace";
   conflictStrategy: ImportConflictStrategy;
+  notebooks?: string[];
 };
 
 export type StreamImportHeader = StreamImportMeta & {
@@ -35,6 +36,7 @@ export function encodeImportStream(
     {
       type: "meta",
       ...meta,
+      notebooks: meta.notebooks ?? [],
       noteCount: notes.length,
       imageCount: images.length,
     },

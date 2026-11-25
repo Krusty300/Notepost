@@ -28,6 +28,7 @@ export default async function NotePage({ params }: NotePageProps) {
   const { id } = await params;
   const note = await prisma.note.findFirst({
     where: { id, userId: user.id, deletedAt: null },
+    include: { notebook: { select: { name: true } } },
   });
 
   if (!note) {
@@ -42,9 +43,12 @@ export default async function NotePage({ params }: NotePageProps) {
     share && (!share.expiresAt || share.expiresAt > new Date()),
   );
 
+  const { notebook, ...noteRow } = note;
+
   return (
     <NoteDetail
-      note={serializeNote(note)}
+      note={serializeNote(noteRow)}
+      notebookName={notebook?.name ?? null}
       shareActive={shareActive}
       shareExpiresAt={shareActive ? (share?.expiresAt?.toISOString() ?? null) : null}
     />

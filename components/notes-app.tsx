@@ -41,6 +41,7 @@ import { CommandPalette } from "@/components/command-palette";
 import { MarkdownPreview } from "@/components/markdown-preview";
 import { NoteCardActions } from "@/components/note-card-actions";
 import { NotePreview } from "@/components/note-preview";
+import { NotebookManager } from "@/components/notebook-manager";
 import { ShortcutsHelp } from "@/components/shortcuts-help";
 import { TagManager } from "@/components/tag-manager";
 import { Badge } from "@/components/ui/badge";
@@ -62,12 +63,17 @@ import {
 } from "@/lib/images-shared";
 import {
   NOTES_DRAFT_KEY,
+  UNORGANIZED_NOTEBOOK,
   countWords,
   formatRelativeDate,
+  notebookFilterValue,
   type BulkAction,
   type BulkNotesResponse,
   type Note,
   type NoteSort,
+  type Notebook,
+  type NotebookMutationResponse,
+  type NotebooksResponse,
   type NotesPageResponse,
   type TagEditResponse,
 } from "@/lib/notes-shared";
@@ -100,6 +106,7 @@ type NotesAppProps = {
   };
   initialNotes: Note[];
   initialTags: string[];
+  initialNotebooks: Notebook[];
   initialNextCursor: string | null;
 };
 
@@ -107,6 +114,7 @@ type FormState = {
   title: string;
   content: string;
   tags: string;
+  notebookId: string | null;
 };
 
 type Draft = FormState & {
@@ -135,7 +143,7 @@ type FetchPageOptions = {
 const DELETE_DELAY_MS = 6000;
 const TOAST_DURATION_MS = 5500;
 const SEARCH_DEBOUNCE_MS = 300;
-const INITIAL_QUERY_KEY = "pinned|0||";
+const INITIAL_QUERY_KEY = "pinned|0|||";
 const GRID_XS_BREAKPOINT = 360;
 const GRID_MD_BREAKPOINT = 768;
 const GRID_XL_BREAKPOINT = 1280;
@@ -244,7 +252,20 @@ function getServerMountedSnapshot() {
   return false;
 }
 
-const emptyForm: FormState = { title: "", content: "", tags: "" };
+const emptyForm: FormState = {
+  title: "",
+  content: "",
+  tags: "",
+  notebookId: null,
+};
+
+function readApiError(data: unknown, fallback: string) {
+  if (data && typeof data === "object" && "error" in data) {
+    const message = (data as { error?: unknown }).error;
+    if (typeof message === "string" && message.trim()) return message;
+  }
+  return fallback;
+}
 
 function parseTags(value: string) {
   return Array.from(
@@ -311,11 +332,13 @@ export function NotesApp({
   user,
   initialNotes,
   initialTags,
+  initialNotebooks,
   initialNextCursor,
 }: NotesAppProps) {
   const router = useRouter();
   const [notes, setNotes] = useState<Note[]>(initialNotes);
   const [availableTags, setAvailableTags] = useState<string[]>(initialTags);
+  const [notebooks, setNotebooks] = useState<Notebook[]>(initialNotebooks);
   const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
   const [form, setForm] = useState<FormState>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -323,6 +346,7 @@ export function NotesApp({
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [activeTags, setActiveTags] = useState<string[]>([]);
+  const [activeNotebook, setActiveNotebook] = useState("");
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [sort, setSort] = useState<NoteSort>("pinned");
   const [editorMode, setEditorMode] = useState<EditorMode>("write");
@@ -337,6 +361,7 @@ export function NotesApp({
   const [previewAutoFocus, setPreviewAutoFocus] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkTag, setBulkTag] = useState("");
+  const [bulkNotebook, setBulkNotebook] = useState("");
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -351,6 +376,11 @@ export function NotesApp({
   const [tagManagerOpen, setTagManagerOpen] = useState(false);
   const [tagManagerBusy, setTagManagerBusy] = useState(false);
   const [tagManagerError, setTagManagerError] = useState<string | null>(null);
+  const [notebookManagerOpen, setNotebookManagerOpen] = useState(false);
+  const [notebookManagerBusy, setNotebookManagerBusy] = useState(false);
+  const [notebookManagerError, setNotebookManagerError] = useState<string | null>(
+    null,
+  );
   const [slashQuery, setSlashQuery] = useState<SlashQuery | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
   const [gridScrollMargin, setGridScrollMargin] = useState(0);
@@ -446,6 +476,11 @@ export function NotesApp({
   const openTagManager = useCallback(() => {
     setTagManagerError(null);
     setTagManagerOpen(true);
+  }, []);
+
+  const openNotebookManager = useCallback(() => {
+    setNotebookManagerError(null);
+    setNotebookManagerOpen(true);
   }, []);
 
   useEffect(() => {
@@ -590,6 +625,18 @@ export function NotesApp({
   const openDrawer = useCallback(() => {
     closePreview();
     closeActions();
+    setForm((current) => {
+      if (editingId || current.title || current.content || current.tags) {
+        return current;
+      }
+      return {
+        ...current,
+        notebookId:
+          activeNotebook && activeNotebook !== UNORGANIZED_NOTEBOOK
+            ? activeNotebook
+            : null,
+      };
+    });
     setDrawerOpen(true);
 
     // On touch devices, avoid popping up the keyboard just from opening the drawer.
@@ -598,7 +645,7 @@ export function NotesApp({
         titleRef.current?.focus({ preventScroll: true }),
       );
     }
-  }, [closePreview, closeActions]);
+  }, [activeNotebook, closeActions, closePreview, editingId]);
 
   const closeDrawer = useCallback(() => {
     setDrawerOpen(false);
@@ -643,6 +690,8 @@ export function NotesApp({
             tags: parsed.tags,
             editingId:
               typeof parsed.editingId === "string" ? parsed.editingId : null,
+            notebookId:
+              typeof parsed.notebookId === "string" ? parsed.notebookId : null,
           };
         }
       }
@@ -656,6 +705,7 @@ export function NotesApp({
           title: restored.title,
           content: restored.content,
           tags: restored.tags,
+          notebookId: restored.notebookId,
         });
         setEditingId(restored.editingId);
         setDrawerOpen(true);
@@ -707,7 +757,22 @@ export function NotesApp({
   );
   const tagsKey = effectiveTags.join(",");
   const tagFilterLabel = effectiveTags.map((tag) => `#${tag}`).join(" + ");
-  const hasFilters = Boolean(debouncedSearch || pinnedOnly || tagsKey);
+  const notebooksById = useMemo(
+    () => new Map(notebooks.map((notebook) => [notebook.id, notebook])),
+    [notebooks],
+  );
+  const activeNotebookFilter = notebooksById.has(activeNotebook)
+    ? activeNotebook
+    : activeNotebook === UNORGANIZED_NOTEBOOK
+      ? UNORGANIZED_NOTEBOOK
+      : "";
+  const activeNotebookLabel =
+    activeNotebookFilter === UNORGANIZED_NOTEBOOK
+      ? "Unorganized"
+      : notebooksById.get(activeNotebookFilter)?.name ?? "";
+  const hasFilters = Boolean(
+    debouncedSearch || pinnedOnly || tagsKey || activeNotebookFilter,
+  );
   const slashOptions = useMemo(
     () => (slashQuery ? filterSlashCommands(slashQuery.query) : []),
     [slashQuery],
@@ -757,6 +822,7 @@ export function NotesApp({
     setSearch("");
     setDebouncedSearch("");
     setActiveTags([]);
+    setActiveNotebook("");
     setPinnedOnly(false);
   }, []);
 
@@ -783,6 +849,7 @@ export function NotesApp({
         sort,
       });
       if (tagsKey) params.set("tags", tagsKey);
+      if (activeNotebookFilter) params.set("notebook", activeNotebookFilter);
       if (pinnedOnly) params.set("pinned", "true");
       if (cursor) params.set("cursor", cursor);
 
@@ -815,6 +882,7 @@ export function NotesApp({
         );
         setNextCursor(data.nextCursor);
         setAvailableTags(data.tags);
+        setNotebooks(data.notebooks);
         setActiveTags((current) => {
           const next = current.filter((tag) => data.tags.includes(tag));
           return next.length === current.length ? current : next;
@@ -833,11 +901,11 @@ export function NotesApp({
         }
       }
     },
-    [debouncedSearch, pinnedOnly, sort, tagsKey],
+    [activeNotebookFilter, debouncedSearch, pinnedOnly, sort, tagsKey],
   );
 
   useEffect(() => {
-    const queryKey = `${sort}|${pinnedOnly ? "1" : "0"}|${tagsKey}|${debouncedSearch}`;
+    const queryKey = `${sort}|${pinnedOnly ? "1" : "0"}|${tagsKey}|${debouncedSearch}|${activeNotebookFilter}`;
 
     if (!hasMounted.current) {
       hasMounted.current = true;
@@ -848,7 +916,14 @@ export function NotesApp({
     void fetchNotesPage({ signal: controller.signal });
 
     return () => controller.abort();
-  }, [fetchNotesPage, sort, pinnedOnly, tagsKey, debouncedSearch]);
+  }, [
+    activeNotebookFilter,
+    debouncedSearch,
+    fetchNotesPage,
+    pinnedOnly,
+    sort,
+    tagsKey,
+  ]);
 
   const loadMore = useCallback(() => {
     if (!nextCursor || loading || loadingMore) return;
@@ -918,6 +993,106 @@ export function NotesApp({
     [showToast],
   );
 
+  const runNotebookMutation = useCallback(
+    async (
+      request: () => Promise<Response>,
+      fallback: string,
+      onSuccess: (data: NotebookMutationResponse | NotebooksResponse) => void,
+    ) => {
+      const mutationId = beginMutation("update notebooks");
+      setNotebookManagerBusy(true);
+      setNotebookManagerError(null);
+
+      try {
+        const response = await request();
+        const data = (await response.json().catch(() => ({}))) as
+          | (Partial<NotebookMutationResponse> & { error?: string })
+          | (Partial<NotebooksResponse> & { error?: string });
+
+        if (!response.ok) {
+          throw new Error(readApiError(data, fallback));
+        }
+        if (!Array.isArray(data.notebooks)) {
+          throw new Error("The notebook list was incomplete.");
+        }
+
+        onSuccess(data as NotebookMutationResponse | NotebooksResponse);
+      } catch (err) {
+        setNotebookManagerError(
+          err instanceof Error ? err.message : fallback,
+        );
+      } finally {
+        endMutation(mutationId);
+        setNotebookManagerBusy(false);
+      }
+    },
+    [],
+  );
+
+  const createNotebookAction = useCallback(
+    (name: string) => {
+      void runNotebookMutation(
+        () =>
+          fetch("/api/notebooks", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name }),
+          }),
+        "Could not create the notebook.",
+        (data) => {
+          setNotebooks(data.notebooks);
+          showToast({ message: `Notebook “${name}” created.` });
+        },
+      );
+    },
+    [runNotebookMutation, showToast],
+  );
+
+  const renameNotebookAction = useCallback(
+    (id: string, name: string) => {
+      void runNotebookMutation(
+        () =>
+          fetch(`/api/notebooks/${id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name }),
+          }),
+        "Could not rename the notebook.",
+        (data) => {
+          setNotebooks(data.notebooks);
+          showToast({ message: `Notebook renamed to “${name}”.` });
+        },
+      );
+    },
+    [runNotebookMutation, showToast],
+  );
+
+  const deleteNotebookAction = useCallback(
+    (id: string) => {
+      const name = notebooksById.get(id)?.name ?? "Notebook";
+      void runNotebookMutation(
+        () => fetch(`/api/notebooks/${id}`, { method: "DELETE" }),
+        "Could not delete the notebook.",
+        (data) => {
+          setNotebooks(data.notebooks);
+          setNotes((current) =>
+            current.map((note) =>
+              note.notebookId === id ? { ...note, notebookId: null } : note,
+            ),
+          );
+          setActiveNotebook((current) => (current === id ? "" : current));
+          if (form.notebookId === id) {
+            setForm((current) => ({ ...current, notebookId: null }));
+          }
+          showToast({
+            message: `Notebook “${name}” deleted. Its notes are now Unorganized.`,
+          });
+        },
+      );
+    },
+    [form.notebookId, notebooksById, runNotebookMutation, showToast],
+  );
+
   const persistNote = useCallback(async () => {
     if (saving) return;
 
@@ -942,6 +1117,7 @@ export function NotesApp({
             title: form.title,
             content: form.content,
             tags,
+            notebookId: form.notebookId,
           }),
         },
       );
@@ -967,6 +1143,25 @@ export function NotesApp({
       setAvailableTags((current) =>
         Array.from(new Set([...current, ...tags])).sort(),
       );
+      const previousNotebookId = editingId
+        ? notes.find((note) => note.id === editingId)?.notebookId ?? null
+        : null;
+      setNotebooks((current) =>
+        current.map((notebook) => {
+          const change =
+            Number(saved.notebookId === notebook.id) -
+            Number(previousNotebookId === notebook.id);
+          return change === 0
+            ? notebook
+            : { ...notebook, noteCount: Math.max(0, notebook.noteCount + change) };
+        }),
+      );
+      if (
+        activeNotebookFilter &&
+        notebookFilterValue(saved.notebookId) !== activeNotebookFilter
+      ) {
+        void fetchNotesPage();
+      }
       setForm(emptyForm);
       setEditingId(null);
       setEditorMode("write");
@@ -979,7 +1174,17 @@ export function NotesApp({
       endMutation(mutationId);
       setSaving(false);
     }
-  }, [editingId, form, saving, sort, clearDraft, closeDrawer]);
+  }, [
+    activeNotebookFilter,
+    clearDraft,
+    closeDrawer,
+    editingId,
+    fetchNotesPage,
+    form,
+    notes,
+    saving,
+    sort,
+  ]);
 
   const insertIntoContent = useCallback(
     (text: string) => {
@@ -1017,7 +1222,7 @@ export function NotesApp({
 
       const next = applyTemplateToForm(form, template);
       markDraftDirty();
-      setForm(next);
+      setForm((current) => ({ ...current, ...next }));
       setEditorMode("write");
       openDrawer();
 
@@ -1231,6 +1436,7 @@ export function NotesApp({
         title: note.title,
         content: note.content,
         tags: note.tags.join(", "),
+        notebookId: note.notebookId,
       });
       setDraftSaved(false);
       openDrawer();
@@ -1338,11 +1544,17 @@ export function NotesApp({
         action === "addTag" || action === "removeTag"
           ? parseTags(bulkTag)[0]
           : undefined;
+      const targetNotebookId =
+        action === "moveToNotebook" ? bulkNotebook : undefined;
 
       if (
         (action === "addTag" || action === "removeTag") &&
         !normalizedTag
       ) {
+        return;
+      }
+
+      if (action === "moveToNotebook" && !targetNotebookId) {
         return;
       }
 
@@ -1372,6 +1584,15 @@ export function NotesApp({
                 tags: note.tags.filter((tag) => tag !== normalizedTag),
               };
             }
+            if (action === "moveToNotebook") {
+              return {
+                ...note,
+                notebookId:
+                  targetNotebookId === UNORGANIZED_NOTEBOOK
+                    ? null
+                    : targetNotebookId ?? null,
+              };
+            }
             return note;
           }),
           sort,
@@ -1379,11 +1600,22 @@ export function NotesApp({
       );
 
       try {
-        const body: { ids: string[]; action: BulkAction; tag?: string } = {
+        const body: {
+          ids: string[];
+          action: BulkAction;
+          tag?: string;
+          notebookId?: string | null;
+        } = {
           ids,
           action,
         };
         if (normalizedTag) body.tag = normalizedTag;
+        if (action === "moveToNotebook") {
+          body.notebookId =
+            targetNotebookId === UNORGANIZED_NOTEBOOK
+              ? null
+              : targetNotebookId ?? null;
+        }
 
         const response = await fetch("/api/notes/bulk", {
           method: "POST",
@@ -1402,8 +1634,13 @@ export function NotesApp({
         mutationVersionRef.current += 1;
         setNotes((current) => mergeNotes(current, data.notes, sort));
         setAvailableTags(data.tags);
+        setNotebooks(data.notebooks);
         setSelectedIds([]);
         setBulkTag("");
+        setBulkNotebook("");
+        if (action === "moveToNotebook" && activeNotebookFilter) {
+          void fetchNotesPage();
+        }
       } catch (err) {
         mutationVersionRef.current += 1;
         setNotes((current) =>
@@ -1422,7 +1659,16 @@ export function NotesApp({
         setBulkBusy(false);
       }
     },
-    [bulkBusy, bulkTag, notes, selectedIds, sort],
+    [
+      activeNotebookFilter,
+      bulkBusy,
+      bulkNotebook,
+      bulkTag,
+      fetchNotesPage,
+      notes,
+      selectedIds,
+      sort,
+    ],
   );
 
   const deleteSelected = useCallback(() => {
@@ -1655,6 +1901,30 @@ export function NotesApp({
       : "Saving draft...";
   const searchPending = search !== debouncedSearch;
   const bulkTagName = parseTags(bulkTag)[0] ?? "";
+  const emptyTitle = debouncedSearch
+    ? "No matching notes"
+    : activeNotebookFilter
+      ? `No notes in ${activeNotebookLabel}`
+      : pinnedOnly
+        ? "No pinned notes"
+        : effectiveTags.length > 0
+          ? "Nothing tagged yet"
+          : "Your space is ready";
+  const emptyDescription = debouncedSearch
+    ? "Try a different word or clear the search."
+    : activeNotebookFilter && effectiveTags.length > 0
+      ? `No note in ${activeNotebookLabel} matches all of ${tagFilterLabel}.`
+      : activeNotebookFilter && pinnedOnly
+        ? `Pin a note in ${activeNotebookLabel} or clear the filters.`
+        : activeNotebookFilter
+          ? `Move a note into ${activeNotebookLabel} or clear the filter.`
+          : pinnedOnly && effectiveTags.length > 0
+            ? `No pinned note matches all of ${tagFilterLabel}.`
+            : pinnedOnly
+              ? "Pin a note or turn off the pinned filter."
+              : effectiveTags.length > 0
+                ? `There are no notes tagged “${tagFilterLabel}”.`
+                : "Capture a thought, then pin and tag it for later.";
   const allVisibleSelected =
     visibleNotes.length > 0 &&
     visibleNotes.every((note) => selectedIds.includes(note.id));
@@ -1674,7 +1944,16 @@ export function NotesApp({
     const coverImageId = imageIds[0];
     // A cover consumes vertical space, so keep its badge row to one line and
     // summarize the tags that do not fit instead of pushing the excerpt out.
-    const badgeSlots = coverImageId ? (note.pinned ? 1 : 2) : 3;
+    const notebookName = note.notebookId
+      ? notebooksById.get(note.notebookId)?.name ?? null
+      : null;
+    const badgeSlots = coverImageId
+      ? note.pinned || notebookName
+        ? 1
+        : 2
+      : notebookName
+        ? 2
+        : 3;
     const visibleTags = note.tags.slice(0, badgeSlots);
     const hiddenTagCount = note.tags.length - visibleTags.length;
     const actionsOpen = expandedActionsId === note.id;
@@ -1770,6 +2049,15 @@ export function NotesApp({
                 coverImageId ? "flex-nowrap overflow-hidden" : "flex-wrap",
               )}
             >
+              {notebookName && (
+                <Badge
+                  variant="outline"
+                  className="min-w-0 max-w-[7rem] shrink-0 truncate rounded-full text-[11px]"
+                >
+                  <BookOpenIcon className="size-3 shrink-0" aria-hidden />
+                  <span className="truncate">{notebookName}</span>
+                </Badge>
+              )}
               {note.pinned && (
                 <Badge
                   variant="secondary"
@@ -2032,6 +2320,62 @@ export function NotesApp({
                 <TagsIcon aria-hidden />
                 Manage tags
               </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-label="Manage notebooks"
+                onClick={openNotebookManager}
+                className="min-h-11 md:min-h-0"
+              >
+                <BookOpenIcon aria-hidden />
+                Notebooks
+              </Button>
+              <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+              <Button
+                type="button"
+                size="sm"
+                variant={activeNotebookFilter ? "outline" : "secondary"}
+                aria-label="All notebooks"
+                aria-pressed={!activeNotebookFilter}
+                onClick={() => setActiveNotebook("")}
+                className="min-h-11 md:min-h-0"
+              >
+                All notebooks
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={
+                  activeNotebookFilter === UNORGANIZED_NOTEBOOK
+                    ? "secondary"
+                    : "outline"
+                }
+                aria-label="Filter by Unorganized"
+                aria-pressed={activeNotebookFilter === UNORGANIZED_NOTEBOOK}
+                onClick={() => setActiveNotebook(UNORGANIZED_NOTEBOOK)}
+                className="min-h-11 rounded-full md:min-h-0"
+              >
+                Unorganized
+              </Button>
+              {notebooks.map((notebook) => {
+                const active = activeNotebookFilter === notebook.id;
+
+                return (
+                  <Button
+                    key={notebook.id}
+                    type="button"
+                    size="sm"
+                    variant={active ? "secondary" : "outline"}
+                    aria-label={`Filter by notebook ${notebook.name}`}
+                    aria-pressed={active}
+                    onClick={() => setActiveNotebook(notebook.id)}
+                    className="min-h-11 rounded-full md:min-h-0"
+                  >
+                    {notebook.name}
+                  </Button>
+                );
+              })}
               {availableTags.length > 0 && (
                 <>
                   <span
@@ -2141,6 +2485,35 @@ export function NotesApp({
                   Unpin
                 </Button>
                 <Separator orientation="vertical" className="h-5" />
+                <Label htmlFor="bulk-notebook" className="text-xs">
+                  Move to
+                </Label>
+                <select
+                  id="bulk-notebook"
+                  value={bulkNotebook}
+                  onChange={(event) => setBulkNotebook(event.target.value)}
+                  aria-label="Notebook for selected notes"
+                  className="h-11 rounded-md border border-input bg-background px-2 text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:h-9"
+                >
+                  <option value="">Choose...</option>
+                  <option value={UNORGANIZED_NOTEBOOK}>Unorganized</option>
+                  {notebooks.map((notebook) => (
+                    <option key={notebook.id} value={notebook.id}>
+                      {notebook.name}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void runBulkAction("moveToNotebook")}
+                  disabled={bulkBusy || !bulkNotebook}
+                  className="min-h-11 md:min-h-0"
+                >
+                  Move
+                </Button>
+                <Separator orientation="vertical" className="h-5" />
                 <TagsIcon className="size-3.5 text-muted-foreground" aria-hidden />
                 <Input
                   value={bulkTag}
@@ -2213,25 +2586,9 @@ export function NotesApp({
                 <div className="mx-auto grid size-12 place-items-center rounded-full bg-surface-accent/10 text-surface-accent">
                   <BookOpenIcon className="size-5" aria-hidden />
                 </div>
-                <p className="mt-4 font-medium">
-                  {debouncedSearch
-                    ? "No matching notes"
-                    : pinnedOnly
-                      ? "No pinned notes"
-                      : effectiveTags.length > 0
-                        ? "Nothing tagged yet"
-                        : "Your space is ready"}
-                </p>
+                <p className="mt-4 font-medium">{emptyTitle}</p>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {debouncedSearch
-                    ? "Try a different word or clear the search."
-                    : pinnedOnly && effectiveTags.length > 0
-                      ? `No pinned note matches all of ${tagFilterLabel}.`
-                      : pinnedOnly
-                        ? "Pin a note or turn off the pinned filter."
-                        : effectiveTags.length > 0
-                          ? `There are no notes tagged “${tagFilterLabel}”.`
-                          : "Capture a thought, then pin and tag it for later."}
+                  {emptyDescription}
                 </p>
                 {hasFilters ? (
                   <Button
@@ -2320,19 +2677,26 @@ export function NotesApp({
       <CommandPalette
         open={paletteOpen}
         tags={availableTags}
+        notebooks={notebooks}
         notes={notes}
         pinnedOnly={pinnedOnly}
+        activeNotebook={activeNotebookFilter}
         canSave={drawerOpen && Boolean(form.title.trim())}
         onClose={() => setPaletteOpen(false)}
         onNewNote={openDrawer}
         onSaveNote={() => void persistNote()}
         onManageTags={openTagManager}
+        onManageNotebooks={openNotebookManager}
         onApplyTemplate={applyTemplate}
         onTogglePinnedFilter={() => setPinnedOnly((current) => !current)}
         onClearFilters={clearFilters}
         onFilterTag={(tag) => {
           clearFilters();
           setActiveTags([tag]);
+        }}
+        onFilterNotebook={(notebookId) => {
+          clearFilters();
+          setActiveNotebook(notebookId);
         }}
         onOpenNote={startEditing}
         onNavigate={(href) => router.push(href)}
@@ -2345,6 +2709,17 @@ export function NotesApp({
         error={tagManagerError}
         onClose={() => setTagManagerOpen(false)}
         onApply={(mode, source, target) => void applyTagEdit(mode, source, target)}
+      />
+
+      <NotebookManager
+        open={notebookManagerOpen}
+        notebooks={notebooks}
+        busy={notebookManagerBusy}
+        error={notebookManagerError}
+        onClose={() => setNotebookManagerOpen(false)}
+        onCreate={createNotebookAction}
+        onRename={renameNotebookAction}
+        onDelete={deleteNotebookAction}
       />
 
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex flex-col items-center gap-3 pb-[calc(1rem+var(--safe-bottom))] pr-[calc(1rem+var(--safe-right))] pl-[calc(1rem+var(--safe-left))]">
@@ -2491,6 +2866,29 @@ export function NotesApp({
                     <p id="note-tags-help" className="text-xs text-muted-foreground">
                       Comma separated, up to 10 tags.
                     </p>
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label htmlFor="note-notebook">Notebook</Label>
+                    <select
+                      id="note-notebook"
+                      value={form.notebookId ?? ""}
+                      onChange={(event) => {
+                        markDraftDirty();
+                        setForm((current) => ({
+                          ...current,
+                          notebookId: event.target.value || null,
+                        }));
+                      }}
+                      className="h-11 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:h-9"
+                    >
+                      <option value="">Unorganized</option>
+                      {notebooks.map((notebook) => (
+                        <option key={notebook.id} value={notebook.id}>
+                          {notebook.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   <div className="flex flex-col gap-2 sm:flex-row">

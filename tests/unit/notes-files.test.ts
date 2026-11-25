@@ -16,6 +16,28 @@ describe("backup files", () => {
     ).toEqual([]);
   });
 
+  it("restores notebook names and assignments from a backup", () => {
+    const backup = parseNotesBackup(
+      JSON.stringify({
+        app: "notes",
+        version: 3,
+        notebooks: ["Work"],
+        notes: [
+          {
+            title: "Assigned",
+            content: "Body",
+            tags: [],
+            pinned: false,
+            notebook: "Work",
+          },
+        ],
+      }),
+    );
+
+    expect(backup.notebooks).toEqual(["Work"]);
+    expect(backup.notes[0].notebook).toBe("Work");
+  });
+
   it("rejects a malformed backup", () => {
     expect(() => parseNotesBackup("{not json")).toThrow();
     expect(() => parseNotesBackup(JSON.stringify({ notes: [{}] }))).toThrow();
@@ -39,6 +61,22 @@ describe("backup files", () => {
     expect(note.tags).toEqual(["work", "ideas"]);
     expect(note.pinned).toBe(true);
     expect(note.content).toBe("Body text");
+  });
+
+  it("normalizes markdown frontmatter notebook", () => {
+    const note = parseMarkdownNote(
+      "work-note.md",
+      [
+        "---",
+        'notebook: "  Work  notes "',
+        "---",
+        "",
+        "Body text",
+      ].join("\n"),
+    );
+
+    expect(note.notebook).toBe("Work notes");
+    expect(noteToMarkdown(note)).toContain('notebook: "Work notes"');
   });
 
   it("round-trips a note through markdown and avoids filename collisions", () => {

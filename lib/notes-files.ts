@@ -5,16 +5,22 @@ import {
   MAX_IMAGE_BYTES,
   type BackupImage,
 } from "@/lib/images-shared";
+import {
+  MAX_NOTEBOOKS,
+  MAX_NOTEBOOK_NAME_LENGTH,
+  normalizeNotebookName,
+} from "@/lib/notes-shared";
 import { noteSchema } from "@/lib/validations";
 
-export const NOTES_BACKUP_VERSION = 2;
+export const NOTES_BACKUP_VERSION = 3;
 export const MAX_IMPORT_NOTES = 500;
 export const MAX_IMPORT_IMAGES = 200;
 export const MAX_IMPORT_IMAGE_BYTES = 100 * 1024 * 1024;
 
 const isDateString = (value: string) => !Number.isNaN(Date.parse(value));
 
-export const importedNoteSchema = noteSchema.extend({
+export const importedNoteSchema = noteSchema.omit({ notebookId: true }).extend({
+  notebook: z.string().max(120).nullable().optional(),
   createdAt: z.string().refine(isDateString).optional(),
   updatedAt: z.string().refine(isDateString).optional(),
   deletedAt: z.string().refine(isDateString).nullable().optional(),
@@ -36,6 +42,7 @@ export const notesBackupSchema = z.object({
   version: z.number().int().optional(),
   exportedAt: z.string().optional(),
   notes: z.array(importedNoteSchema).max(MAX_IMPORT_NOTES),
+  notebooks: z.array(z.string().max(120)).max(MAX_NOTEBOOKS).default([]),
   images: z.array(backupImageSchema).max(MAX_IMPORT_IMAGES).optional(),
 });
 
@@ -87,6 +94,12 @@ function normalizeTag(value: unknown): string | null {
   return tag || null;
 }
 
+function normalizeNotebook(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = normalizeNotebookName(value).slice(0, MAX_NOTEBOOK_NAME_LENGTH);
+  return name || null;
+}
+
 export function parseMarkdownNote(fileName: string, text: string): ImportedNote {
   const normalized = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
   const lines = normalized.split("\n");
@@ -133,6 +146,8 @@ export function parseMarkdownNote(fileName: string, text: string): ImportedNote 
     ),
   ).slice(0, 10);
 
+  const notebook = normalizeNotebook(frontmatter.notebook);
+
   const createdAt =
     typeof frontmatter.createdAt === "string" &&
     isDateString(frontmatter.createdAt)
@@ -156,6 +171,7 @@ export function parseMarkdownNote(fileName: string, text: string): ImportedNote 
     content: body.slice(0, 20_000),
     tags,
     pinned: frontmatter.pinned === true || frontmatter.pinned === "true",
+    ...(notebook ? { notebook } : {}),
     ...(createdAt ? { createdAt } : {}),
     ...(updatedAt ? { updatedAt } : {}),
     ...(deletedAt !== undefined ? { deletedAt } : {}),
@@ -170,6 +186,7 @@ export function noteToMarkdown(note: ImportedNote): string {
     `pinned: ${note.pinned}`,
   ];
 
+  if (note.notebook) lines.push(`notebook: ${JSON.stringify(note.notebook)}`);
   if (note.createdAt) lines.push(`createdAt: ${JSON.stringify(note.createdAt)}`);
   if (note.updatedAt) lines.push(`updatedAt: ${JSON.stringify(note.updatedAt)}`);
   if (note.deletedAt) lines.push(`deletedAt: ${JSON.stringify(note.deletedAt)}`);

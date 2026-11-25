@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { noteSchema, noteUpdateSchema } from "@/lib/validations";
+import {
+  noteSchema,
+  noteUpdateSchema,
+  notebookNameSchema,
+} from "@/lib/validations";
 
 describe("note validation", () => {
   it("applies create defaults in one place", () => {
@@ -9,6 +13,7 @@ describe("note validation", () => {
       content: "",
       tags: [],
       pinned: false,
+      notebookId: null,
     });
   });
 
@@ -27,5 +32,22 @@ describe("note validation", () => {
     expect(noteUpdateSchema.safeParse({ title: "" }).success).toBe(false);
     expect(noteUpdateSchema.safeParse({ pinned: "yes" }).success).toBe(false);
     expect(noteUpdateSchema.safeParse({ tags: [""] }).success).toBe(false);
+  });
+
+  it("accepts notebook moves including unassigning", () => {
+    expect(noteUpdateSchema.parse({ notebookId: "notebook-1" })).toEqual({
+      notebookId: "notebook-1",
+    });
+    expect(noteUpdateSchema.parse({ notebookId: null })).toEqual({
+      notebookId: null,
+    });
+  });
+});
+
+describe("notebook validation", () => {
+  it("normalizes names and rejects empty or oversized names", () => {
+    expect(notebookNameSchema.parse("  Work   notes  ")).toBe("Work notes");
+    expect(notebookNameSchema.safeParse("   ").success).toBe(false);
+    expect(notebookNameSchema.safeParse("x".repeat(61)).success).toBe(false);
   });
 });

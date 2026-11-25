@@ -66,10 +66,12 @@ test("streaming export keeps the backup schema", async ({ page }) => {
   const backup = JSON.parse(await response.text()) as {
     app?: string;
     version?: number;
+    notebooks?: string[];
     notes: Array<{ title: string }>;
   };
   expect(backup.app).toBe("notes");
-  expect(backup.version).toBe(2);
+  expect(backup.version).toBe(3);
+  expect(Array.isArray(backup.notebooks)).toBe(true);
   expect(backup.notes.some((note) => note.title === title)).toBe(true);
 });
 

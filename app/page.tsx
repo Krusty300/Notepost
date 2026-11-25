@@ -150,8 +150,8 @@ const faqs = [
     a: "Only you. Notes are tied to your user account, and every list, update, and delete query is filtered by that account.",
   },
   {
-    q: "Can I organize notes without folders?",
-    a: "Yes. Pin the important ones, tag the rest, and use search to find anything by title, content, or tag.",
+    q: "Can I organize notes with notebooks?",
+    a: "Yes. Create notebooks, assign each note to one, and filter by notebook, tag, pin status, or search. Deleting a notebook keeps its notes and moves them to Unorganized.",
   },
   {
     q: "What does the database setup look like?",
@@ -159,7 +159,7 @@ const faqs = [
   },
   {
     q: "Can I extend it later?",
-    a: "That is the point of the stack. Markdown editing, notebooks, sharing, and exports can all be added on top of the existing API.",
+    a: "That is the point of the stack. Markdown editing, notebooks, sharing, version history, and exports all run on the same typed API.",
   },
 ] as const;
 

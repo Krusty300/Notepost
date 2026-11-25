@@ -14,7 +14,12 @@ import { SearchIcon } from "lucide-react";
 
 import { Input } from "@/components/ui/input";
 import { NOTE_TEMPLATES } from "@/lib/templates";
-import type { Note, NotesPageResponse } from "@/lib/notes-shared";
+import {
+  UNORGANIZED_NOTEBOOK,
+  type Note,
+  type Notebook,
+  type NotesPageResponse,
+} from "@/lib/notes-shared";
 import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 import { useVisualViewport } from "@/lib/use-visual-viewport";
@@ -22,17 +27,21 @@ import { useVisualViewport } from "@/lib/use-visual-viewport";
 type CommandPaletteProps = {
   open: boolean;
   tags: string[];
+  notebooks: Notebook[];
   notes: Note[];
   pinnedOnly: boolean;
+  activeNotebook: string;
   canSave: boolean;
   onClose: () => void;
   onNewNote: () => void;
   onSaveNote: () => void;
   onManageTags: () => void;
+  onManageNotebooks: () => void;
   onApplyTemplate: (templateId: string) => void;
   onTogglePinnedFilter: () => void;
   onClearFilters: () => void;
   onFilterTag: (tag: string) => void;
+  onFilterNotebook: (notebookId: string) => void;
   onOpenNote: (note: Note) => void;
   onNavigate: (href: string) => void;
 };
@@ -48,17 +57,21 @@ type PaletteItem = {
 export function CommandPalette({
   open,
   tags,
+  notebooks,
   notes,
   pinnedOnly,
+  activeNotebook,
   canSave,
   onClose,
   onNewNote,
   onSaveNote,
   onManageTags,
+  onManageNotebooks,
   onApplyTemplate,
   onTogglePinnedFilter,
   onClearFilters,
   onFilterTag,
+  onFilterNotebook,
   onOpenNote,
   onNavigate,
 }: CommandPaletteProps) {
@@ -161,6 +174,13 @@ export function CommandPalette({
         run: onManageTags,
       },
       {
+        id: "manage-notebooks",
+        group: "Actions",
+        label: "Manage notebooks",
+        hint: "Create, rename, or delete notebooks",
+        run: onManageNotebooks,
+      },
+      {
         id: toggleKey,
         group: "Filters",
         label: pinnedOnly ? "Show all notes" : "Show pinned notes",
@@ -171,7 +191,7 @@ export function CommandPalette({
         id: "clear-filters",
         group: "Filters",
         label: "Clear filters",
-        hint: "Reset search, tags, and pinned",
+        hint: "Reset search, tags, notebooks, and pinned",
         run: onClearFilters,
       },
       {
@@ -220,12 +240,37 @@ export function CommandPalette({
       });
     }
 
+    items.push({
+      id: `notebook-${UNORGANIZED_NOTEBOOK}`,
+      group: "Notebooks",
+      label: "Filter by Unorganized",
+      hint: activeNotebook === UNORGANIZED_NOTEBOOK ? "Active filter" : "Notes with no notebook",
+      run: () => onFilterNotebook(UNORGANIZED_NOTEBOOK),
+    });
+
+    for (const notebook of notebooks) {
+      items.push({
+        id: `notebook-${notebook.id}`,
+        group: "Notebooks",
+        label: `Filter by ${notebook.name}`,
+        hint:
+          activeNotebook === notebook.id
+            ? "Active filter"
+            : `${notebook.noteCount} note${notebook.noteCount === 1 ? "" : "s"}`,
+        run: () => onFilterNotebook(notebook.id),
+      });
+    }
+
     return items;
   }, [
+    activeNotebook,
     canSave,
+    notebooks,
     onApplyTemplate,
     onClearFilters,
+    onFilterNotebook,
     onFilterTag,
+    onManageNotebooks,
     onManageTags,
     onNavigate,
     onNewNote,

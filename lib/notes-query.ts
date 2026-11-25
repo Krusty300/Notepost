@@ -4,10 +4,12 @@ import { Prisma } from "@/generated/prisma/client";
 import {
   NOTE_PAGE_SIZE,
   TRASH_PAGE_SIZE,
+  UNORGANIZED_NOTEBOOK,
   type Note,
   type NoteSort,
   type NotesPageResponse,
 } from "@/lib/notes-shared";
+import { getNotebooks } from "@/lib/notebook-query";
 import { prisma } from "@/lib/prisma";
 import { queryLog } from "@/lib/query-timing";
 
@@ -33,6 +35,7 @@ type GetNotesPageOptions = {
   q?: string;
   tag?: string;
   tags?: string;
+  notebook?: string;
   pinned?: boolean;
   sort?: NoteSort;
   cursor?: string | null;
@@ -74,8 +77,18 @@ function parseTagFilters(value: string, legacyTag: string): string[] {
   ).slice(0, 10);
 }
 
-function filterSignature(query: string, tags: string[], pinnedOnly: boolean) {
-  const source = JSON.stringify({ q: query, tags, pinned: pinnedOnly });
+function filterSignature(
+  query: string,
+  tags: string[],
+  pinnedOnly: boolean,
+  notebook: string,
+) {
+  const source = JSON.stringify({
+    q: query,
+    tags,
+    pinned: pinnedOnly,
+    notebook,
+  });
   return createHash("sha256").update(source).digest("hex").slice(0, 16);
 }
 
@@ -84,6 +97,7 @@ export function serializeNote(note: NoteRow): Note {
 
   return {
     ...rest,
+    notebookId: note.notebookId ?? null,
     createdAt: toDateString(note.createdAt),
     updatedAt: toDateString(note.updatedAt),
     ...(deletedAt !== undefined
@@ -231,6 +245,7 @@ export async function getNotesPage({
   q = "",
   tag = "",
   tags = "",
+  notebook = "",
   pinned = false,
   sort = "pinned",
   cursor = null,
@@ -241,7 +256,35 @@ export async function getNotesPage({
   const pinnedOnly = Boolean(pinned);
   const requestedLimit = Number.isFinite(limit) ? Math.trunc(limit) : NOTE_PAGE_SIZE;
   const pageSize = Math.min(Math.max(requestedLimit, 1), 50);
-  const filters = filterSignature(query, tagFilters, pinnedOnly);
+
+  let notebookFilter = "";
+  const requestedNotebook = notebook.trim();
+
+  if (requestedNotebook && requestedNotebook !== UNORGANIZED_NOTEBOOK) {
+    const owned = await prisma.notebook.findFirst({
+      where: { id: requestedNotebook, userId },
+      select: { id: true },
+    });
+
+    if (!owned) {
+      const [availableTags, notebooks] = await Promise.all([
+        getNoteTags(userId),
+        getNotebooks(userId),
+      ]);
+      return { notes: [], nextCursor: null, tags: availableTags, notebooks };
+    }
+
+    notebookFilter = owned.id;
+  } else if (requestedNotebook === UNORGANIZED_NOTEBOOK) {
+    notebookFilter = UNORGANIZED_NOTEBOOK;
+  }
+
+  const filters = filterSignature(
+    query,
+    tagFilters,
+    pinnedOnly,
+    notebookFilter,
+  );
   const decodedCursor = cursor ? readCursor(cursor, sort, filters) : null;
 
   let where = Prisma.sql`"userId" = ${userId} AND "deletedAt" IS NULL`;
@@ -270,19 +313,31 @@ export async function getNotesPage({
     where = Prisma.sql`${where} AND "pinned" = TRUE`;
   }
 
+  if (notebookFilter === UNORGANIZED_NOTEBOOK) {
+    where = Prisma.sql`${where} AND "notebookId" IS NULL`;
+  } else if (notebookFilter) {
+    where = Prisma.sql`${where} AND "notebookId" = ${notebookFilter}`;
+  }
+
   if (decodedCursor) {
     where = Prisma.sql`${where} AND (${cursorCondition(sort, decodedCursor)})`;
   }
 
-  const rows = await queryLog("notes.page", () =>
-    prisma.$queryRaw<NoteRow[]>(Prisma.sql`
-      SELECT "id", "title", "content", "tags", "pinned", "createdAt", "updatedAt"
-      FROM "note"
-      WHERE ${where}
-      ORDER BY ${orderBy[sort]}
-      LIMIT ${pageSize + 1}
-    `),
-  );
+  const [rows, availableTags, notebooks] = await Promise.all([
+    queryLog("notes.page", () =>
+      prisma.$queryRaw<NoteRow[]>(Prisma.sql`
+        SELECT
+          "id", "title", "content", "tags", "pinned", "notebookId",
+          "createdAt", "updatedAt"
+        FROM "note"
+        WHERE ${where}
+        ORDER BY ${orderBy[sort]}
+        LIMIT ${pageSize + 1}
+      `),
+    ),
+    getNoteTags(userId),
+    getNotebooks(userId),
+  ]);
 
   const hasMore = rows.length > pageSize;
   const pageRows = hasMore ? rows.slice(0, pageSize) : rows;
@@ -292,11 +347,7 @@ export async function getNotesPage({
       ? makeCursor(pageRows[pageRows.length - 1], sort, filters)
       : null;
 
-  return {
-    notes,
-    nextCursor,
-    tags: await getNoteTags(userId),
-  };
+  return { notes, nextCursor, tags: availableTags, notebooks };
 }
 
 export { INVALID_CURSOR };

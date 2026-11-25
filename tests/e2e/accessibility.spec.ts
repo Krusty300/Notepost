@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-import { createNote, waitForNotesGrid } from "./helpers";
+import { createNote, createNotebook, waitForNotesGrid } from "./helpers";
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
@@ -73,5 +73,16 @@ test.describe("authenticated pages", () => {
     await page.getByRole("button", { name: "Manage tags" }).click();
     await expect(page.getByRole("dialog", { name: "Manage tags" })).toBeVisible();
     await expectNoViolations(page, "tag manager");
+  });
+
+  test("the notebook manager has no WCAG A/AA violations", async ({ page }) => {
+    await createNotebook(page.request, `A11y notebook ${Date.now()}`);
+    await page.goto("/notes");
+    await waitForNotesGrid(page);
+    await page.getByRole("button", { name: "Manage notebooks" }).click();
+    await expect(
+      page.getByRole("dialog", { name: "Manage notebooks" }),
+    ).toBeVisible();
+    await expectNoViolations(page, "notebook manager");
   });
 });

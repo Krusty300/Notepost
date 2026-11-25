@@ -166,12 +166,14 @@ const CONFLICT_STRATEGY_LABELS: Record<
 
 type ParsedImport = {
   notes: ImportedNote[];
+  notebooks: string[];
   images: NotesBackupImage[];
   warnings: string[];
 };
 
 async function readImportFiles(files: File[]): Promise<ParsedImport> {
   const notes: ImportedNote[] = [];
+  const notebooks = new Set<string>();
   const images = new Map<string, NotesBackupImage>();
   const warnings: string[] = [];
 
@@ -186,6 +188,10 @@ async function readImportFiles(files: File[]): Promise<ParsedImport> {
         if (backupName) {
           const backup = parseNotesBackup(strFromU8(entries[backupName]));
           notes.push(...backup.notes);
+
+          for (const notebook of backup.notebooks) {
+            notebooks.add(notebook);
+          }
 
           for (const image of backup.images ?? []) {
             images.set(image.id, image);
@@ -226,6 +232,10 @@ async function readImportFiles(files: File[]): Promise<ParsedImport> {
         const backup = parseNotesBackup(text);
         notes.push(...backup.notes);
 
+        for (const notebook of backup.notebooks) {
+          notebooks.add(notebook);
+        }
+
         for (const image of backup.images ?? []) {
           images.set(image.id, image);
         }
@@ -237,6 +247,10 @@ async function readImportFiles(files: File[]): Promise<ParsedImport> {
         `${file.name}: ${error instanceof Error ? error.message : "could not read file"}`,
       );
     }
+  }
+
+  for (const note of notes) {
+    if (note.notebook) notebooks.add(note.notebook);
   }
 
   if (notes.length === 0) {
@@ -253,7 +267,12 @@ async function readImportFiles(files: File[]): Promise<ParsedImport> {
     throw new Error(`You can import at most ${MAX_IMPORT_IMAGES} images at once.`);
   }
 
-  return { notes, images: Array.from(images.values()), warnings };
+  return {
+    notes,
+    notebooks: Array.from(notebooks),
+    images: Array.from(images.values()),
+    warnings,
+  };
 }
 
 export function SettingsApp({ user }: SettingsAppProps) {
@@ -745,6 +764,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
         body: JSON.stringify({
           mode: importMode,
           conflictStrategy,
+          notebooks: parsed.notebooks,
           notes: parsed.notes,
           images: parsed.images,
         }),
@@ -802,7 +822,11 @@ export function SettingsApp({ user }: SettingsAppProps) {
           method: "POST",
           headers: { "Content-Type": "application/x-ndjson" },
           body: encodeImportStream(
-            { mode: importMode, conflictStrategy },
+            {
+              mode: importMode,
+              conflictStrategy,
+              notebooks: pendingImport.notebooks,
+            },
             pendingImport.images,
             pendingImport.notes,
           ),
@@ -816,6 +840,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
           body: JSON.stringify({
             mode: importMode,
             conflictStrategy,
+            notebooks: pendingImport.notebooks,
             notes: pendingImport.notes,
             images: pendingImport.images,
           }),
@@ -1201,7 +1226,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                   className="min-h-11"
                 />
                 <p id="import-files-help" className="text-[11px] text-muted-foreground">
-                  JSON and ZIP backups restore uploaded images. Markdown frontmatter can set title, tags, pinned, createdAt, updatedAt, and deletedAt. Up to {MAX_IMPORT_NOTES} notes and {MAX_IMPORT_IMAGES} images per import.
+                  JSON and ZIP backups restore uploaded images. Markdown frontmatter can set title, tags, notebook, pinned, createdAt, updatedAt, and deletedAt. Up to {MAX_IMPORT_NOTES} notes and {MAX_IMPORT_IMAGES} images per import.
                 </p>
               </div>
 

@@ -76,16 +76,20 @@ test("image remove controls stay visible on touch devices", async ({
     name: "Remove image from note",
   });
   await expect(detailRemove).toBeVisible();
-  const detailMetrics = await detailRemove.evaluate((element) => ({
-    opacity: getComputedStyle(element).opacity,
-    height: Math.round(element.getBoundingClientRect().height),
-  }));
-  expect(detailMetrics.opacity).toBe("1");
-  expect(detailMetrics.height).toBeGreaterThanOrEqual(44);
+  await expect
+    .poll(async () => {
+      const metrics = await detailRemove.evaluate((element) => ({
+        opacity: getComputedStyle(element).opacity,
+        height: Math.round(element.getBoundingClientRect().height),
+      }));
+      return metrics.opacity === "1" && metrics.height >= 44;
+    })
+    .toBe(true);
 
   await page.goto("/notes");
   await waitForNotesGrid(page);
   await page.getByRole("textbox", { name: "Search notes" }).fill(title);
+  await expect(page.getByRole("status").first()).toHaveText("1 note");
   const actionsTrigger = page
     .getByRole("button", { name: `Show actions for ${title}` })
     .first();
@@ -99,15 +103,15 @@ test("image remove controls stay visible on touch devices", async ({
     name: "Remove attached image",
   });
   await expect(editorRemove).toBeVisible();
-  const editorMetrics = await editorRemove.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return {
-      opacity: style.opacity,
-      height: Math.round(element.getBoundingClientRect().height),
-    };
-  });
-  expect(editorMetrics.opacity).toBe("1");
-  expect(editorMetrics.height).toBeGreaterThanOrEqual(44);
+  await expect
+    .poll(async () => {
+      const metrics = await editorRemove.evaluate((element) => ({
+        opacity: getComputedStyle(element).opacity,
+        height: Math.round(element.getBoundingClientRect().height),
+      }));
+      return metrics.opacity === "1" && metrics.height >= 44;
+    })
+    .toBe(true);
 });
 
 test("safe-area viewport and dialogs fit the visible phone area", async ({

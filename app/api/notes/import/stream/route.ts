@@ -20,6 +20,12 @@ import {
   MAX_IMPORT_IMAGES,
   MAX_IMPORT_NOTES,
 } from "@/lib/notes-files";
+import {
+  ensureNotebooks,
+  getNotebooks,
+  notebookLookupKey,
+} from "@/lib/notebook-query";
+import { MAX_NOTEBOOKS, normalizeNotebookName } from "@/lib/notes-shared";
 import { getNoteTags } from "@/lib/notes-query";
 import { queryLog } from "@/lib/query-timing";
 import { prisma } from "@/lib/prisma";
@@ -37,6 +43,7 @@ const headerSchema = z.object({
   conflictStrategy: z.enum([...IMPORT_CONFLICT_STRATEGIES]),
   noteCount: z.number().int().min(0).max(MAX_IMPORT_NOTES),
   imageCount: z.number().int().min(0).max(MAX_IMPORT_IMAGES),
+  notebooks: z.array(z.string().max(120)).max(MAX_NOTEBOOKS).default([]),
 });
 
 const imageRecordSchema = z.object({
@@ -94,7 +101,23 @@ export async function POST(request: Request) {
     );
   }
 
-  const { mode, conflictStrategy, noteCount, imageCount } = header.data;
+  const { mode, conflictStrategy, noteCount, imageCount, notebooks } =
+    header.data;
+
+  const seenNotebookNames = new Set<string>();
+  for (const name of notebooks) {
+    const normalized = normalizeNotebookName(name);
+    if (normalized) seenNotebookNames.add(normalized);
+  }
+
+  let notebookIds = await ensureNotebooks(user.id, seenNotebookNames);
+  const notebookIdFor = (notebook: string | null | undefined) =>
+    notebook ? notebookIds.get(notebookLookupKey(notebook)) ?? null : null;
+  const syncNotebooks = async () => {
+    if (seenNotebookNames.size === 0) return;
+    const resolved = await ensureNotebooks(user.id, seenNotebookNames);
+    notebookIds = new Map([...notebookIds, ...resolved]);
+  };
 
   const [existing, replaceNoteIds, replaceImageIds] = await queryLog(
     "import.stream.existing",
@@ -173,6 +196,8 @@ export async function POST(request: Request) {
 
   const flushNotes = async () => {
     if (pendingNotes.length === 0) return;
+    await syncNotebooks();
+
     const batch = pendingNotes;
     pendingNotes = [];
 
@@ -191,8 +216,16 @@ export async function POST(request: Request) {
               updatedSnapshots.push(current);
             }
 
-            const { title, content, tags, pinned, createdAt, updatedAt, deletedAt } =
-              step.note;
+            const {
+              title,
+              content,
+              tags,
+              pinned,
+              notebook,
+              createdAt,
+              updatedAt,
+              deletedAt,
+            } = step.note;
 
             await tx.note.update({
               where: { id: step.id },
@@ -201,6 +234,7 @@ export async function POST(request: Request) {
                 content: remapImageReferences(content, imageIdMap),
                 tags,
                 pinned,
+                notebookId: notebookIdFor(notebook),
                 ...(createdAt ? { createdAt: new Date(createdAt) } : {}),
                 ...(updatedAt ? { updatedAt: new Date(updatedAt) } : {}),
                 ...(deletedAt
@@ -211,8 +245,16 @@ export async function POST(request: Request) {
             continue;
           }
 
-          const { title, content, tags, pinned, createdAt, updatedAt, deletedAt } =
-            step.note;
+          const {
+            title,
+            content,
+            tags,
+            pinned,
+            notebook,
+            createdAt,
+            updatedAt,
+            deletedAt,
+          } = step.note;
 
           const row = await tx.note.create({
             data: {
@@ -220,6 +262,7 @@ export async function POST(request: Request) {
               content: remapImageReferences(content, imageIdMap),
               tags,
               pinned,
+              notebookId: notebookIdFor(notebook),
               userId: user.id,
               ...(createdAt ? { createdAt: new Date(createdAt) } : {}),
               ...(updatedAt ? { updatedAt: new Date(updatedAt) } : {}),
@@ -324,6 +367,9 @@ export async function POST(request: Request) {
           throw new ImportStreamError("An imported note is invalid.");
         }
 
+        const noteNotebook = normalizeNotebookName(record.data.note.notebook ?? "");
+        if (noteNotebook) seenNotebookNames.add(noteNotebook);
+
         seenNotes += 1;
         if (seenNotes > noteCount || seenNotes > MAX_IMPORT_NOTES) {
           throw new ImportStreamError(
@@ -421,6 +467,7 @@ export async function POST(request: Request) {
       mode,
       conflictStrategy,
       tags,
+      notebooks: await getNotebooks(user.id),
     });
   } catch (error) {
     await rollback().catch(() => undefined);

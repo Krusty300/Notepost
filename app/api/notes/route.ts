@@ -9,6 +9,10 @@ import {
   NOTE_PAGE_SIZE,
   NOTE_SORTS,
 } from "@/lib/notes-shared";
+import {
+  NotebookNotFoundError,
+  resolveNotebookId,
+} from "@/lib/notebook-query";
 import { getCurrentUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { noteSchema } from "@/lib/validations";
@@ -17,6 +21,7 @@ const notesQuerySchema = z.object({
   q: z.string().trim().max(100).default(""),
   tag: z.string().trim().max(30).default(""),
   tags: z.string().trim().max(300).default(""),
+  notebook: z.string().trim().max(100).default(""),
   pinned: z
     .enum(["true", "false"])
     .default("false")
@@ -75,12 +80,21 @@ export async function POST(request: Request) {
     );
   }
 
-  const note = await prisma.note.create({
-    data: {
-      ...parsed.data,
-      userId: user.id,
-    },
-  });
+  try {
+    const notebookId = await resolveNotebookId(user.id, parsed.data.notebookId);
+    const note = await prisma.note.create({
+      data: {
+        ...parsed.data,
+        notebookId,
+        userId: user.id,
+      },
+    });
 
-  return NextResponse.json(note, { status: 201 });
+    return NextResponse.json(note, { status: 201 });
+  } catch (error) {
+    if (error instanceof NotebookNotFoundError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    throw error;
+  }
 }
