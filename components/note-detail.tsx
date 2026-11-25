@@ -362,6 +362,7 @@ export function NoteDetail({
                     alt="Note attachment"
                     width={96}
                     height={96}
+                    loading="lazy"
                     unoptimized
                     className="size-24 object-cover"
                   />

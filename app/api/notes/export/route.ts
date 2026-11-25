@@ -1,20 +1,21 @@
 import { NextResponse } from "next/server";
 
-import { buildNotesBackup } from "@/lib/backups";
+import { streamNotesBackup } from "@/lib/backups";
 import { getCurrentUser } from "@/lib/session";
 
-export async function GET() {
+export const dynamic = "force-dynamic";
+
+export async function GET(request: Request) {
   const user = await getCurrentUser();
 
   if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const backup = await buildNotesBackup(user.id);
-
-  return NextResponse.json(backup, {
+  return new Response(streamNotesBackup(user.id, request.signal), {
     headers: {
       "Cache-Control": "no-store",
+      "Content-Type": "application/json; charset=utf-8",
       "Content-Disposition": 'attachment; filename="notes-backup.json"',
     },
   });

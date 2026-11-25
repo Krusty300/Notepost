@@ -20,15 +20,19 @@ A free, full-stack notes app built with:
 - Trash/recently-deleted notes with restore, permanent delete, and empty-trash actions; trashed notes keep their images available
 - Note revision history for meaningful edits, with Markdown previews, 30-version/30-day retention, and reversible restores
 - Pin notes, comma-separated tags, server-side search, sorting, and cursor pagination
+- Row-virtualized notes grid with responsive 2/3/4 columns and lazy-loaded note, preview, and Markdown images
+- Optimistic create/update/pin/bulk/delete mutations with rollback and slow-mutation warnings
 - Markdown Write/Preview/Split modes with GFM tables, task lists, links, and code blocks
 - User-scoped image uploads from the editor by button, paste, or drag/drop, with removal from notes and the settings image library
 - JSON and ZIP backups that include uploaded images and remap image references on import
+- Streaming JSON exports and batched NDJSON imports for large backups, with per-batch writes and rollback on error
 - Import preview with `skip`, `update`, or `rename` conflict resolution before changes are applied
 - Saved backups in Settings, optional scheduled snapshots via `CRON_SECRET`, and unused-image cleanup that protects trash and revision references
 - Bulk pin/unpin, tag, and move-to-trash actions with one delayed request and undo
 - Appearance controls, account settings, password change, and account deletion
 - Autosave-style form with loading, draft, and error states
 - Per-user data isolation enforced in every API route
+- Query timing hooks with optional full Prisma query logging and slow-query warnings
 - Security headers, startup environment validation, and an unauthenticated `/api/health` endpoint for uptime checks
 - StudioSurface-inspired landing page and two-column auth screens
 - shadcn-style `Button`, `Card`, `Badge`, `Input`, `Label`, and `Separator` primitives
@@ -70,7 +74,7 @@ A local `.env` is already present in this workspace (git ignores `.env*`). Befor
 npx auth secret
 ```
 
-Put the result in `BETTER_AUTH_SECRET` and set `BETTER_AUTH_URL` / `NEXT_PUBLIC_APP_URL` to your real domain. These values are validated at server startup. `CRON_SECRET` is optional; set it to a long random value when you want scheduled backups. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for production details.
+Put the result in `BETTER_AUTH_SECRET` and set `BETTER_AUTH_URL` / `NEXT_PUBLIC_APP_URL` to your real domain. These values are validated at server startup. `CRON_SECRET` is optional; set it to a long random value when you want scheduled backups. Set `LOG_ALL_QUERIES=true` to log every Prisma query; otherwise only queries taking 200 ms or longer are logged. Client mutations taking 50 ms or longer warn in the browser console. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for production details.
 
 ### 4. Create database tables
 
@@ -112,7 +116,7 @@ Open `http://localhost:3000`, register an account, and start writing notes.
 
 ## Testing
 
-Vitest covers validation defaults, backup parsing, image-reference helpers, and import conflict resolution. Playwright covers pin/trash/undo/bulk flows, trash restore and permanent deletion, revision history, orphan-image cleanup, import preview strategies, backups, cron authentication, user-scoped images, public share links, search filters, axe WCAG A/AA checks, keyboard focus behavior, security headers, and the health endpoint.
+Vitest covers validation defaults, backup parsing, image-reference helpers, import conflict resolution, NDJSON stream framing, and one-at-a-time streaming conflict resolution. Playwright covers pin/trash/undo/bulk flows, trash restore and permanent deletion, revision history, orphan-image cleanup, import preview strategies, backups, cron authentication, user-scoped images, public share links, search filters, virtualized grid rendering, lazy cover images, streaming export/import, axe WCAG A/AA checks, keyboard focus behavior, security headers, and the health endpoint.
 
 Playwright uses a separate `notes_e2e` database so it never touches your notes. Create it once:
 
@@ -160,15 +164,20 @@ The E2E runner applies migrations to `notes_e2e` and starts a production server 
 | `GET` | `/api/notes/trash` | List trashed notes |
 | `DELETE` | `/api/notes/trash` | Permanently delete all trashed notes |
 | `POST` / `DELETE` | `/api/notes/trash/:id` | Restore or permanently delete one trashed note |
-| `GET` | `/api/notes/export` | Download all notes and images as JSON |
+| `GET` | `/api/notes/export` | Stream all notes and images as a JSON backup |
 | `POST` | `/api/notes/import/preview` | Preview imports and title conflicts |
-| `POST` | `/api/notes/import` | Restore notes/images with conflict resolution |
+| `POST` | `/api/notes/import` | Restore small JSON imports with conflict resolution |
+| `POST` | `/api/notes/import/stream` | Apply large NDJSON imports in batches with rollback |
 | `GET` / `POST` | `/api/images` | List uploaded images (with orphan counts) or upload one |
 | `GET` / `DELETE` | `/api/images/:id` | Serve or delete an uploaded image |
 | `GET` / `POST` | `/api/images/orphans` | Count or delete images with no active/trash/revision reference |
 | `GET` / `POST` | `/api/backups` | List or create saved snapshots |
 | `GET` / `DELETE` | `/api/backups/:id` | Download or delete a saved snapshot |
 | `GET` / `POST` | `/api/cron/backups` | Secret-authenticated scheduled snapshot run |
+
+### Streaming backup format
+
+`/api/notes/export` emits the same JSON backup schema in bounded batches, so large exports never build the whole document in memory. For imports with more than 50 notes or 5 images, Settings posts NDJSON to `/api/notes/import/stream`: a `meta` header (`mode`, `conflictStrategy`, `noteCount`, `imageCount`), then `image` records, `note` records, and a final `end` record. Images are stored in batches first so note references can be remapped as notes are applied; a truncated or invalid stream rolls back any writes. Smaller imports continue to use the JSON `/api/notes/import` route.
 
 All note and image routes require an authenticated session and filter by the current user's ID, except token-authorized preview requests. `/api/cron/backups` is the only other non-session route: it requires `Authorization: Bearer <CRON_SECRET>` and returns 503 when cron is not configured. Public share tokens are hashed with SHA-256 before storage, shown to the creator once, and can be rotated or revoked at any time. Public image access is limited to images referenced by an active shared note. Uploads accept PNG, JPEG, WebP, GIF, and AVIF up to 5 MB each and are stored in Postgres.
 
@@ -184,9 +193,10 @@ app/
   api/notes/[id]/revisions/    List and restore note revisions
   api/notes/bulk/route.ts      Bulk note actions
   api/notes/trash/             List/empty trashed notes
-  api/notes/export/route.ts    JSON backup export with images
-  api/notes/import/route.ts    Backup/Markdown import with conflict resolution
+  api/notes/export/route.ts    Streaming JSON backup export with images
+  api/notes/import/route.ts    Small backup/Markdown import with conflict resolution
   api/notes/import/preview/    Preview imports before applying them
+  api/notes/import/stream/     Batched NDJSON import with rollback
   api/backups/                 List/create/download/delete saved snapshots
   api/cron/backups/route.ts    Secret-authenticated scheduled backups
   api/images/route.ts          List/upload user-scoped images
@@ -222,13 +232,16 @@ lib/
   notes-query.ts               Paged active/trash queries and cursors
   notes-shared.ts              Shared note, revision, and backup types
   revisions.ts                 Revision snapshots, pruning, and change detection
-  backups.ts                   Backup building, storage, and retention
+  backups.ts                   Backup building, streaming, storage, and retention
   import-conflicts.ts          Title-based import conflict resolution
+  import-stream.ts             NDJSON record encoding and parsing
   import-request.ts            Shared import validation and image byte checks
   images-shared.ts             Image URL, token, extraction, and backup helpers
   image-store.ts               Image metadata, orphan detection, and cleanup
   share-links.ts               Share token generation, hashing, expiry, and authorization
-  prisma.ts                    Prisma client + pg adapter
+  mutations.ts                 Optimistic mutation timing and slow-mutation warnings
+  query-timing.ts              Slow-query logging and optional full Prisma query logs
+  prisma.ts                    Prisma client + pg adapter with query timing
   session.ts                   Server-side session helper
   utils.ts                     cn() class helper
   validations.ts               Zod schemas

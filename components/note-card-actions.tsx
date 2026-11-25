@@ -131,7 +131,10 @@ export function NoteCardActions({
     top: position?.top ?? 0,
     left: position?.left ?? 0,
     width: position?.width ?? ACTIONS_WIDTH,
-    visibility: position ? "visible" : "hidden",
+    // Keep the panel focusable while it is being positioned; visibility:hidden
+    // makes browsers silently ignore focus() calls from the focus trap.
+    opacity: position ? 1 : 0,
+    pointerEvents: position ? "auto" : "none",
   };
 
   const handlePointerEnter: PointerEventHandler<HTMLDivElement> = (event) => {

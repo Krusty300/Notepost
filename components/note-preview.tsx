@@ -141,6 +141,7 @@ export function NotePreviewPanel({
               src={imageUrl(imageIds[0], imageToken)}
               alt={`Image attached to ${note.title}`}
               fill
+              loading="lazy"
               unoptimized
               sizes={`${PREVIEW_WIDTH}px`}
               className="object-cover"

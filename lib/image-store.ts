@@ -5,6 +5,7 @@ import {
   type NoteImageMeta,
 } from "@/lib/images-shared";
 import { prisma } from "@/lib/prisma";
+import { queryLog } from "@/lib/query-timing";
 
 export function serializeImageMeta(image: {
   id: string;
@@ -27,31 +28,35 @@ export function serializeImageMeta(image: {
 }
 
 export async function stripImageFromNotes(userId: string, imageId: string) {
-  const [notes, revisions] = await Promise.all([
-    prisma.note.findMany({
-      where: { userId, content: { contains: imageUrl(imageId) } },
-      select: { id: true, content: true },
-    }),
-    prisma.noteRevision.findMany({
-      where: { userId, content: { contains: imageUrl(imageId) } },
-      select: { id: true, content: true },
-    }),
-  ]);
+  const [notes, revisions] = await queryLog("images.find references", () =>
+    Promise.all([
+      prisma.note.findMany({
+        where: { userId, content: { contains: imageUrl(imageId) } },
+        select: { id: true, content: true },
+      }),
+      prisma.noteRevision.findMany({
+        where: { userId, content: { contains: imageUrl(imageId) } },
+        select: { id: true, content: true },
+      }),
+    ]),
+  );
 
-  await prisma.$transaction([
-    ...notes.map((note) =>
-      prisma.note.update({
-        where: { id: note.id },
-        data: { content: stripImageReferences(note.content, imageId) },
-      }),
-    ),
-    ...revisions.map((revision) =>
-      prisma.noteRevision.update({
-        where: { id: revision.id },
-        data: { content: stripImageReferences(revision.content, imageId) },
-      }),
-    ),
-  ]);
+  await queryLog("images.strip references", () =>
+    prisma.$transaction([
+      ...notes.map((note) =>
+        prisma.note.update({
+          where: { id: note.id },
+          data: { content: stripImageReferences(note.content, imageId) },
+        }),
+      ),
+      ...revisions.map((revision) =>
+        prisma.noteRevision.update({
+          where: { id: revision.id },
+          data: { content: stripImageReferences(revision.content, imageId) },
+        }),
+      ),
+    ]),
+  );
 }
 
 // Images belong to the user, not to one note. Trashed notes and revision
@@ -59,20 +64,22 @@ export async function stripImageFromNotes(userId: string, imageId: string) {
 // upload. Only uploads that no active note, trashed note, or revision uses are
 // considered orphans.
 async function collectImageUsage(userId: string) {
-  const [notes, revisions, images] = await Promise.all([
-    prisma.note.findMany({
-      where: { userId },
-      select: { content: true },
-    }),
-    prisma.noteRevision.findMany({
-      where: { userId },
-      select: { content: true },
-    }),
-    prisma.noteImage.findMany({
-      where: { userId },
-      select: { id: true, name: true, mimeType: true, size: true, createdAt: true },
-    }),
-  ]);
+  const [notes, revisions, images] = await queryLog("images.collect usage", () =>
+    Promise.all([
+      prisma.note.findMany({
+        where: { userId },
+        select: { content: true },
+      }),
+      prisma.noteRevision.findMany({
+        where: { userId },
+        select: { content: true },
+      }),
+      prisma.noteImage.findMany({
+        where: { userId },
+        select: { id: true, name: true, mimeType: true, size: true, createdAt: true },
+      }),
+    ]),
+  );
 
   const usedIds = new Set([
     ...notes.flatMap((note) => extractImageIds(note.content)),
@@ -97,9 +104,11 @@ export async function deleteOrphanImages(userId: string) {
     return { deleted: 0, bytes: 0 };
   }
 
-  await prisma.noteImage.deleteMany({
-    where: { id: { in: orphans.map((image) => image.id) }, userId },
-  });
+  await queryLog("images.delete orphans", () =>
+    prisma.noteImage.deleteMany({
+      where: { id: { in: orphans.map((image) => image.id) }, userId },
+    }),
+  );
 
   return {
     deleted: orphans.length,

@@ -8,6 +8,7 @@ import {
 } from "@/lib/import-request";
 import { getNoteTags } from "@/lib/notes-query";
 import { prisma } from "@/lib/prisma";
+import { queryLog } from "@/lib/query-timing";
 import { createRevision } from "@/lib/revisions";
 import { getCurrentUser } from "@/lib/session";
 
@@ -35,9 +36,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: imageError }, { status: 413 });
   }
 
-  const existing = await prisma.note.findMany({
-    where: { userId: user.id, deletedAt: null },
-  });
+  const existing = await queryLog("import.existing", () =>
+    prisma.note.findMany({
+      where: { userId: user.id, deletedAt: null },
+    }),
+  );
   const resolution =
     mode === "replace"
       ? {
@@ -62,7 +65,8 @@ export async function POST(request: Request) {
 
   const imageIdMap: Record<string, string> = {};
 
-  await prisma.$transaction(async (tx) => {
+  await queryLog("import.apply", () =>
+    prisma.$transaction(async (tx) => {
     if (mode === "replace") {
       await tx.note.deleteMany({ where: { userId: user.id } });
       await tx.noteImage.deleteMany({ where: { userId: user.id } });
@@ -122,7 +126,7 @@ export async function POST(request: Request) {
         },
       });
     }
-  });
+  }));
 
   return NextResponse.json({
     imported: resolution.create.length + resolution.update.length,

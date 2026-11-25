@@ -43,6 +43,7 @@ import {
   type ImportConflictStrategy,
   type ImportPreviewResponse,
 } from "@/lib/import-conflicts";
+import { encodeImportStream } from "@/lib/import-stream";
 import {
   backupImageFileName,
   base64ToBytes,
@@ -109,6 +110,32 @@ function downloadBlob(blob: Blob, filename: string) {
   anchor.click();
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function readStreamedBlob(response: Response): Promise<Blob> {
+  if (!response.body) return response.blob();
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    length += value.byteLength;
+  }
+
+  const merged = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return new Blob([merged], {
+    type: response.headers.get("content-type") ?? "application/json",
+  });
 }
 
 function validNewPassword(value: string) {
@@ -463,7 +490,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
       }
 
       downloadBlob(
-        await response.blob(),
+        await readStreamedBlob(response),
         `notes-backup-${backup.createdAt.slice(0, 10)}.json`,
       );
       setBackupStatus({ type: "success", text: "Backup downloaded." });
@@ -612,7 +639,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
 
     if (!response.ok) throw new Error("Could not export your notes.");
 
-    return parseNotesBackup(await response.text());
+    return parseNotesBackup(await (await readStreamedBlob(response)).text());
   }
 
   async function handleJsonExport() {
@@ -625,7 +652,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
       if (!response.ok) throw new Error("Could not export your notes.");
 
       downloadBlob(
-        await response.blob(),
+        await readStreamedBlob(response),
         `notes-backup-${fileStamp()}.json`,
       );
       setDataStatus({ type: "success", text: "JSON backup downloaded." });
@@ -766,16 +793,35 @@ export function SettingsApp({ user }: SettingsAppProps) {
     setDataStatus(null);
 
     try {
-      const response = await fetch("/api/notes/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: importMode,
-          conflictStrategy,
-          notes: pendingImport.notes,
-          images: pendingImport.images,
-        }),
-      });
+      const useStream =
+        pendingImport.notes.length > 50 || pendingImport.images.length > 5;
+      let response: Response;
+
+      if (useStream) {
+        const init: RequestInit & { duplex?: "half" } = {
+          method: "POST",
+          headers: { "Content-Type": "application/x-ndjson" },
+          body: encodeImportStream(
+            { mode: importMode, conflictStrategy },
+            pendingImport.images,
+            pendingImport.notes,
+          ),
+          duplex: "half",
+        };
+        response = await fetch("/api/notes/import/stream", init);
+      } else {
+        response = await fetch("/api/notes/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mode: importMode,
+            conflictStrategy,
+            notes: pendingImport.notes,
+            images: pendingImport.images,
+          }),
+        });
+      }
+
       const result = (await response.json().catch(() => ({}))) as {
         error?: string;
         imported?: number;
@@ -801,7 +847,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
 
       setDataStatus({
         type: "success",
-        text: `Imported ${imported} note${imported === 1 ? "" : "s"} and ${importedImages} image${importedImages === 1 ? "" : "s"} (${details}).`,
+        text: `Imported ${imported} note${imported === 1 ? "" : "s"} and ${importedImages} image${importedImages === 1 ? "" : "s"} (${details})${useStream ? " via streamed batches." : "."}`,
       });
       setDataWarnings(pendingImport.warnings);
       setPendingImport(null);
@@ -1011,6 +1057,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                       alt={image.name}
                       width={56}
                       height={56}
+                      loading="lazy"
                       unoptimized
                       className="size-14 shrink-0 rounded-lg object-cover"
                     />

@@ -1,6 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -33,6 +42,7 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import { signOut } from "@/lib/auth-client";
+import { beginMutation, endMutation } from "@/lib/mutations";
 import {
   ALLOWED_IMAGE_TYPES,
   MAX_IMAGE_BYTES,
@@ -97,6 +107,36 @@ const DELETE_DELAY_MS = 6000;
 const TOAST_DURATION_MS = 5500;
 const SEARCH_DEBOUNCE_MS = 300;
 const INITIAL_QUERY_KEY = "pinned|0||";
+const GRID_MD_BREAKPOINT = 768;
+const GRID_XL_BREAKPOINT = 1280;
+const VIRTUAL_OVERSCAN_ROWS = 3;
+const COVER_ROW_ESTIMATE = 416;
+const TEXT_ROW_ESTIMATE = 240;
+
+function getGridColumns() {
+  if (typeof window === "undefined") return 2;
+  if (window.innerWidth >= GRID_XL_BREAKPOINT) return 4;
+  if (window.innerWidth >= GRID_MD_BREAKPOINT) return 3;
+  return 2;
+}
+
+function subscribeToViewport(onStoreChange: () => void) {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("resize", onStoreChange);
+  return () => window.removeEventListener("resize", onStoreChange);
+}
+
+function subscribeToMount() {
+  return () => {};
+}
+
+function getMountedSnapshot() {
+  return true;
+}
+
+function getServerMountedSnapshot() {
+  return false;
+}
 
 const emptyForm: FormState = { title: "", content: "", tags: "" };
 
@@ -201,6 +241,17 @@ export function NotesApp({
   const [uploadingImage, setUploadingImage] = useState(false);
   const [removingImageId, setRemovingImageId] = useState<string | null>(null);
   const [imageDragActive, setImageDragActive] = useState(false);
+  const [gridScrollMargin, setGridScrollMargin] = useState(0);
+  const gridColumns = useSyncExternalStore(
+    subscribeToViewport,
+    getGridColumns,
+    getGridColumns,
+  );
+  const gridReady = useSyncExternalStore(
+    subscribeToMount,
+    getMountedSnapshot,
+    getServerMountedSnapshot,
+  );
 
   const previewNote = useMemo(
     () => notes.find((note) => note.id === previewNoteId) ?? null,
@@ -224,6 +275,7 @@ export function NotesApp({
   const toastRef = useRef<HTMLDivElement>(null);
   const toastActionRef = useRef<HTMLButtonElement>(null);
   const toastReturnFocusRef = useRef<HTMLElement | null>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
   const previewOpenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressPreviewFocusRef = useRef(false);
@@ -538,6 +590,50 @@ export function NotesApp({
   const hasFilters = Boolean(debouncedSearch || pinnedOnly || tagsKey);
 
   const visibleNotes = useMemo(() => sortNotes(notes, sort), [notes, sort]);
+  const rowCount = Math.ceil(visibleNotes.length / gridColumns);
+
+  const virtualizer = useWindowVirtualizer<HTMLDivElement>({
+    count: rowCount,
+    enabled: gridReady && rowCount > 0,
+    overscan: VIRTUAL_OVERSCAN_ROWS,
+    scrollMargin: gridScrollMargin,
+    estimateSize: (index) => {
+      const start = index * gridColumns;
+      const hasCover = visibleNotes
+        .slice(start, start + gridColumns)
+        .some((note) => extractImageIds(note.content).length > 0);
+      return hasCover ? COVER_ROW_ESTIMATE : TEXT_ROW_ESTIMATE;
+    },
+    getItemKey: (index) => visibleNotes[index * gridColumns]?.id ?? index,
+  });
+
+  const updateGridScrollMargin = useCallback(() => {
+    const node = gridRef.current;
+    if (!node) return;
+    const top = node.getBoundingClientRect().top + window.scrollY;
+    setGridScrollMargin((current) =>
+      Math.abs(current - top) > 1 ? top : current,
+    );
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!gridReady) return;
+
+    updateGridScrollMargin();
+    const parent = gridRef.current?.parentElement;
+    const observer =
+      parent && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(updateGridScrollMargin)
+        : null;
+
+    if (parent) observer?.observe(parent);
+    window.addEventListener("resize", updateGridScrollMargin);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", updateGridScrollMargin);
+    };
+  }, [gridReady, updateGridScrollMargin, rowCount, selectedIds.length]);
 
   const clearFilters = useCallback(() => {
     setSearch("");
@@ -651,6 +747,7 @@ export function NotesApp({
     }
 
     const tags = parseTags(form.tags);
+    const mutationId = beginMutation(editingId ? "update note" : "create note");
     setSaving(true);
     setError(null);
 
@@ -698,6 +795,7 @@ export function NotesApp({
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the note.");
     } finally {
+      endMutation(mutationId);
       setSaving(false);
     }
   }, [editingId, form, saving, sort, clearDraft, closeDrawer]);
@@ -859,6 +957,7 @@ export function NotesApp({
       const nextPinned = !note.pinned;
       const optimistic: Note = { ...note, pinned: nextPinned };
       const requestNumber = (pinRequestsRef.current.get(note.id) ?? 0) + 1;
+      const mutationId = beginMutation("toggle pin");
       pinRequestsRef.current.set(note.id, requestNumber);
       mutationVersionRef.current += 1;
 
@@ -897,6 +996,8 @@ export function NotesApp({
           ),
         );
         setError("Could not update the note. Your change was reverted.");
+      } finally {
+        endMutation(mutationId);
       }
     },
     [sort],
@@ -952,6 +1053,7 @@ export function NotesApp({
       const previousById = new Map(
         snapshots.map(({ note }) => [note.id, note]),
       );
+      const mutationId = beginMutation(`bulk ${action}`);
       setBulkBusy(true);
       setError(null);
       mutationVersionRef.current += 1;
@@ -1020,6 +1122,7 @@ export function NotesApp({
             : "Could not update the selected notes. Changes were reverted.",
         );
       } finally {
+        endMutation(mutationId);
         setBulkBusy(false);
       }
     },
@@ -1048,6 +1151,7 @@ export function NotesApp({
     setError(null);
 
     const commitDelete = async () => {
+      const mutationId = beginMutation("bulk delete");
       bulkDeleteTimers.current.delete(bulkId);
 
       try {
@@ -1072,6 +1176,8 @@ export function NotesApp({
         setError(
           "Could not move the selected notes to trash. They have been restored.",
         );
+      } finally {
+        endMutation(mutationId);
       }
     };
 
@@ -1108,6 +1214,7 @@ export function NotesApp({
       if (editingId === note.id) cancelEditing();
 
       const commitDelete = async () => {
+        const mutationId = beginMutation("delete note");
         deleteTimers.current.delete(note.id);
 
         try {
@@ -1124,6 +1231,8 @@ export function NotesApp({
             return sortNotes(restored, sort);
           });
           setError("Could not move the note to trash. It has been restored.");
+        } finally {
+          endMutation(mutationId);
         }
       };
 
@@ -1245,6 +1354,275 @@ export function NotesApp({
   const allVisibleSelected =
     visibleNotes.length > 0 &&
     visibleNotes.every((note) => selectedIds.includes(note.id));
+
+  function renderNoteCard(note: Note) {
+    const selected = selectedIds.includes(note.id);
+    const imageIds = extractImageIds(note.content);
+    const readableContent = imageIds
+      .reduce(
+        (value, id) => stripImageReferences(value, id),
+        note.content,
+      )
+      .trim();
+    const words = countWords(readableContent);
+    const preview = readableContent.slice(0, 600);
+    const coverImageId = imageIds[0];
+    const actionsOpen = expandedActionsId === note.id;
+
+    const heading = (
+      <div className="flex items-start gap-3">
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={() => toggleSelected(note.id)}
+          aria-label={`Select ${note.title || "Untitled note"}`}
+          className={cn(
+            "mt-1 size-4 shrink-0 cursor-pointer",
+            coverImageId && "bg-white/90",
+          )}
+          style={{ accentColor: "var(--surface-accent)" }}
+        />
+        <div className="min-w-0 flex-1">
+          <Link
+            href={`/notes/${note.id}`}
+            onPointerEnter={(event) => {
+              if (event.pointerType === "mouse") {
+                closeActions();
+                schedulePreviewOpen(note, event.currentTarget);
+              }
+            }}
+            onPointerLeave={(event) => {
+              if (event.pointerType === "mouse") {
+                schedulePreviewClose();
+              }
+            }}
+            onFocus={(event) => {
+              if (suppressPreviewFocusRef.current) return;
+              closeActions();
+              openPreview(
+                note,
+                event.currentTarget,
+                event.currentTarget.matches(":focus-visible"),
+              );
+            }}
+            onBlur={() => schedulePreviewClose()}
+            onClick={closePreview}
+            className={cn(
+              "line-clamp-2 break-words font-sans font-semibold leading-snug hover:text-surface-accent focus-visible:underline",
+              coverImageId
+                ? "pr-2 text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.7)]"
+                : "pr-16",
+            )}
+          >
+            {note.title}
+          </Link>
+          <p
+            className={cn(
+              "mt-1 text-[11px]",
+              coverImageId
+                ? "text-white/75"
+                : "text-muted-foreground",
+            )}
+            title={new Date(note.updatedAt).toLocaleString()}
+            suppressHydrationWarning
+          >
+            Updated {formatRelativeDate(note.updatedAt)}
+          </p>
+        </div>
+      </div>
+    );
+
+    const previewBlock = (
+      <div
+        className={cn(
+          "pointer-events-none relative mt-3 min-h-0 overflow-hidden",
+          coverImageId ? "max-h-11" : "max-h-24",
+        )}
+      >
+        {preview ? (
+          <MarkdownPreview
+            content={preview}
+            className={cn(
+              "text-sm [&>blockquote]:line-clamp-2 [&>h1]:line-clamp-2 [&>h2]:line-clamp-2 [&>h3]:line-clamp-2 [&>ol]:line-clamp-2 [&>p]:line-clamp-2 [&>pre]:line-clamp-2 [&>ul]:line-clamp-2",
+              coverImageId
+                ? "text-white/90 [text-shadow:0_1px_2px_rgba(0,0,0,0.8)] [&_a]:text-white"
+                : "text-muted-foreground [&>p]:line-clamp-3",
+            )}
+          />
+        ) : (
+          <p
+            className={cn(
+              "text-sm italic",
+              coverImageId
+                ? "text-white/70"
+                : "text-muted-foreground",
+            )}
+          >
+            No content yet.
+          </p>
+        )}
+        <div
+          className={cn(
+            "absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t",
+            coverImageId ? "from-black/70" : "from-card",
+          )}
+        />
+      </div>
+    );
+
+    const tagsBlock =
+      note.tags.length > 0 ? (
+        <div className="mt-3 flex flex-wrap items-center gap-1.5 overflow-hidden">
+          {note.tags.slice(0, 3).map((tag) => (
+            <Badge
+              key={tag}
+              variant="secondary"
+              className={cn(
+                "max-w-[8.5rem] truncate rounded-full text-[11px]",
+                coverImageId &&
+                  "border border-white/25 bg-white/15 text-white",
+              )}
+            >
+              #{tag}
+            </Badge>
+          ))}
+          {note.tags.length > 3 && (
+            <span
+              className={cn(
+                "shrink-0 text-[11px]",
+                coverImageId
+                  ? "text-white/75"
+                  : "text-muted-foreground",
+              )}
+            >
+              +{note.tags.length - 3}
+            </span>
+          )}
+        </div>
+      ) : null;
+
+    return (
+      <Card
+        key={note.id}
+        onPointerEnter={(event) => {
+          if (event.pointerType !== "mouse") return;
+          closePreview();
+          scheduleActionsOpen(note, event.currentTarget);
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType === "mouse") {
+            scheduleActionsClose();
+          }
+        }}
+        onFocusCapture={(event) => {
+          if (suppressActionsFocusRef.current) return;
+          actionsTriggerRef.current =
+            event.target instanceof HTMLElement
+              ? event.target
+              : null;
+          closePreview();
+          showActions(note, event.currentTarget);
+        }}
+        onBlurCapture={(event) => {
+          if (
+            !event.currentTarget.contains(
+              event.relatedTarget as Node | null,
+            )
+          ) {
+            scheduleActionsClose();
+          }
+        }}
+        className={cn(
+          "surface-shadow group relative flex flex-col gap-0 overflow-hidden rounded-2xl border-0 bg-card/90 p-0 backdrop-blur-sm transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-2xl motion-reduce:transition-none motion-reduce:hover:translate-y-0",
+          coverImageId && "h-[25rem]",
+          note.pinned && "ring-1 ring-surface-accent/30",
+          selected && "ring-2 ring-surface-accent/50",
+        )}
+      >
+        {coverImageId && (
+          <div className="absolute inset-0 overflow-hidden">
+            <Image
+              src={imageUrl(coverImageId)}
+              alt={`Image attached to ${note.title}`}
+              fill
+              loading="lazy"
+              unoptimized
+              sizes="(min-width: 1280px) 25vw, (min-width: 768px) 33vw, 50vw"
+              className="object-cover transition duration-300 group-hover:scale-[1.04] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
+            />
+            <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-black/25 to-black/90" />
+            {imageIds.length > 1 && (
+              <span className="absolute left-3 top-3 z-20 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm">
+                +{imageIds.length - 1} more
+              </span>
+            )}
+          </div>
+        )}
+
+        {note.pinned && (
+          <span className="absolute right-0 top-0 z-20 rounded-bl-lg bg-surface-accent px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-surface-accent-foreground shadow-sm">
+            Pinned
+          </span>
+        )}
+
+        <CardContent
+          className={cn(
+            "z-10 p-0",
+            coverImageId
+              ? "absolute inset-x-0 bottom-0"
+              : "relative flex min-h-0 flex-1 flex-col",
+          )}
+        >
+          {coverImageId ? (
+            <div className="flex flex-col bg-gradient-to-t from-black/95 via-black/80 to-transparent px-5 pb-14 pt-16">
+              {heading}
+              {previewBlock}
+              {tagsBlock}
+              <div className="mt-auto pt-3">
+                <p className="text-[11px] text-white/75">
+                  {words} word{words === 1 ? "" : "s"}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col px-6 pb-14 pt-5">
+              {heading}
+              {previewBlock}
+              {tagsBlock}
+              <div className="mt-auto pt-4">
+                <p className="text-[11px] text-muted-foreground">
+                  {words} word{words === 1 ? "" : "s"}
+                </p>
+              </div>
+            </div>
+          )}
+        </CardContent>
+
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            closePreview();
+            actionsTriggerRef.current = event.currentTarget;
+            const card = event.currentTarget.closest(
+              '[data-slot="card"]',
+            ) as HTMLElement | null;
+            if (card) showActions(note, card, true);
+          }}
+          aria-label={`Show actions for ${note.title || "Untitled note"}`}
+          aria-haspopup="dialog"
+          aria-expanded={actionsOpen}
+          className={cn(
+            "absolute bottom-3 right-3 z-30 flex size-9 items-center justify-center rounded-full border border-border/70 bg-background/95 text-foreground shadow-xl backdrop-blur transition-opacity duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+            "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100",
+            actionsOpen && "opacity-100",
+          )}
+        >
+          <EllipsisIcon className="size-4" aria-hidden />
+        </button>
+      </Card>
+    );
+  }
 
   return (
     <main
@@ -1546,277 +1924,33 @@ export function NotesApp({
                   </Button>
                 )}
               </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4">
-                {visibleNotes.map((note) => {
-                  const selected = selectedIds.includes(note.id);
-                  const imageIds = extractImageIds(note.content);
-                  const readableContent = imageIds
-                    .reduce(
-                      (value, id) => stripImageReferences(value, id),
-                      note.content,
-                    )
-                    .trim();
-                  const words = countWords(readableContent);
-                  const preview = readableContent.slice(0, 600);
-                  const coverImageId = imageIds[0];
-                  const actionsOpen = expandedActionsId === note.id;
-
-                  const heading = (
-                    <div className="flex items-start gap-3">
-                      <input
-                        type="checkbox"
-                        checked={selected}
-                        onChange={() => toggleSelected(note.id)}
-                        aria-label={`Select ${note.title || "Untitled note"}`}
-                        className={cn(
-                          "mt-1 size-4 shrink-0 cursor-pointer",
-                          coverImageId && "bg-white/90",
-                        )}
-                        style={{ accentColor: "var(--surface-accent)" }}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <Link
-                          href={`/notes/${note.id}`}
-                          onPointerEnter={(event) => {
-                            if (event.pointerType === "mouse") {
-                              closeActions();
-                              schedulePreviewOpen(note, event.currentTarget);
-                            }
-                          }}
-                          onPointerLeave={(event) => {
-                            if (event.pointerType === "mouse") {
-                              schedulePreviewClose();
-                            }
-                          }}
-                          onFocus={(event) => {
-                            if (suppressPreviewFocusRef.current) return;
-                            closeActions();
-                            openPreview(
-                              note,
-                              event.currentTarget,
-                              event.currentTarget.matches(":focus-visible"),
-                            );
-                          }}
-                          onBlur={() => schedulePreviewClose()}
-                          onClick={closePreview}
-                          className={cn(
-                            "line-clamp-2 break-words font-sans font-semibold leading-snug hover:text-surface-accent focus-visible:underline",
-                            coverImageId
-                              ? "pr-2 text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.7)]"
-                              : "pr-16",
-                          )}
-                        >
-                          {note.title}
-                        </Link>
-                        <p
-                          className={cn(
-                            "mt-1 text-[11px]",
-                            coverImageId
-                              ? "text-white/75"
-                              : "text-muted-foreground",
-                          )}
-                          title={new Date(note.updatedAt).toLocaleString()}
-                          suppressHydrationWarning
-                        >
-                          Updated {formatRelativeDate(note.updatedAt)}
-                        </p>
-                      </div>
-                    </div>
-                  );
-
-                  const previewBlock = (
+            ) : !gridReady ? (
+                <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4">
+                  {visibleNotes.map(renderNoteCard)}
+                </div>
+              ) : (
+                <div
+                  ref={gridRef}
+                  className="relative w-full"
+                  style={{ minHeight: virtualizer.getTotalSize() }}
+                >
+                  {virtualizer.getVirtualItems().map((row) => (
                     <div
-                      className={cn(
-                        "pointer-events-none relative mt-3 min-h-0 overflow-hidden",
-                        coverImageId ? "max-h-11" : "max-h-24",
-                      )}
+                      key={row.key}
+                      data-index={row.index}
+                      ref={virtualizer.measureElement}
+                      className="absolute left-0 top-0 grid w-full grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4"
+                      style={{
+                        transform: `translateY(${row.start - virtualizer.options.scrollMargin}px)`,
+                      }}
                     >
-                      {preview ? (
-                        <MarkdownPreview
-                          content={preview}
-                          className={cn(
-                            "text-sm [&>blockquote]:line-clamp-2 [&>h1]:line-clamp-2 [&>h2]:line-clamp-2 [&>h3]:line-clamp-2 [&>ol]:line-clamp-2 [&>p]:line-clamp-2 [&>pre]:line-clamp-2 [&>ul]:line-clamp-2",
-                            coverImageId
-                              ? "text-white/90 [text-shadow:0_1px_2px_rgba(0,0,0,0.8)] [&_a]:text-white"
-                              : "text-muted-foreground [&>p]:line-clamp-3",
-                          )}
-                        />
-                      ) : (
-                        <p
-                          className={cn(
-                            "text-sm italic",
-                            coverImageId
-                              ? "text-white/70"
-                              : "text-muted-foreground",
-                          )}
-                        >
-                          No content yet.
-                        </p>
-                      )}
-                      <div
-                        className={cn(
-                          "absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t",
-                          coverImageId ? "from-black/70" : "from-card",
-                        )}
-                      />
+                      {visibleNotes
+                        .slice(row.index * gridColumns, (row.index + 1) * gridColumns)
+                        .map(renderNoteCard)}
                     </div>
-                  );
-
-                  const tagsBlock =
-                    note.tags.length > 0 ? (
-                      <div className="mt-3 flex flex-wrap items-center gap-1.5 overflow-hidden">
-                        {note.tags.slice(0, 3).map((tag) => (
-                          <Badge
-                            key={tag}
-                            variant="secondary"
-                            className={cn(
-                              "max-w-[8.5rem] truncate rounded-full text-[11px]",
-                              coverImageId &&
-                                "border border-white/25 bg-white/15 text-white",
-                            )}
-                          >
-                            #{tag}
-                          </Badge>
-                        ))}
-                        {note.tags.length > 3 && (
-                          <span
-                            className={cn(
-                              "shrink-0 text-[11px]",
-                              coverImageId
-                                ? "text-white/75"
-                                : "text-muted-foreground",
-                            )}
-                          >
-                            +{note.tags.length - 3}
-                          </span>
-                        )}
-                      </div>
-                    ) : null;
-
-                  return (
-                    <Card
-                      key={note.id}
-                      onPointerEnter={(event) => {
-                        if (event.pointerType !== "mouse") return;
-                        closePreview();
-                        scheduleActionsOpen(note, event.currentTarget);
-                      }}
-                      onPointerLeave={(event) => {
-                        if (event.pointerType === "mouse") {
-                          scheduleActionsClose();
-                        }
-                      }}
-                      onFocusCapture={(event) => {
-                        if (suppressActionsFocusRef.current) return;
-                        actionsTriggerRef.current =
-                          event.target instanceof HTMLElement
-                            ? event.target
-                            : null;
-                        closePreview();
-                        showActions(note, event.currentTarget);
-                      }}
-                      onBlurCapture={(event) => {
-                        if (
-                          !event.currentTarget.contains(
-                            event.relatedTarget as Node | null,
-                          )
-                        ) {
-                          scheduleActionsClose();
-                        }
-                      }}
-                      className={cn(
-                        "surface-shadow group relative flex flex-col gap-0 overflow-hidden rounded-2xl border-0 bg-card/90 p-0 backdrop-blur-sm transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-2xl motion-reduce:transition-none motion-reduce:hover:translate-y-0",
-                        coverImageId && "h-[25rem]",
-                        note.pinned && "ring-1 ring-surface-accent/30",
-                        selected && "ring-2 ring-surface-accent/50",
-                      )}
-                    >
-                      {coverImageId && (
-                        <div className="absolute inset-0 overflow-hidden">
-                          <Image
-                            src={imageUrl(coverImageId)}
-                            alt={`Image attached to ${note.title}`}
-                            fill
-                            unoptimized
-                            sizes="(min-width: 1280px) 25vw, (min-width: 768px) 33vw, 50vw"
-                            className="object-cover transition duration-300 group-hover:scale-[1.04] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
-                          />
-                          <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-black/25 to-black/90" />
-                          {imageIds.length > 1 && (
-                            <span className="absolute left-3 top-3 z-20 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm">
-                              +{imageIds.length - 1} more
-                            </span>
-                          )}
-                        </div>
-                      )}
-
-                      {note.pinned && (
-                        <span className="absolute right-0 top-0 z-20 rounded-bl-lg bg-surface-accent px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-surface-accent-foreground shadow-sm">
-                          Pinned
-                        </span>
-                      )}
-
-                      <CardContent
-                        className={cn(
-                          "z-10 p-0",
-                          coverImageId
-                            ? "absolute inset-x-0 bottom-0"
-                            : "relative flex min-h-0 flex-1 flex-col",
-                        )}
-                      >
-                        {coverImageId ? (
-                          <div className="flex flex-col bg-gradient-to-t from-black/95 via-black/80 to-transparent px-5 pb-14 pt-16">
-                            {heading}
-                            {previewBlock}
-                            {tagsBlock}
-                            <div className="mt-auto pt-3">
-                              <p className="text-[11px] text-white/75">
-                                {words} word{words === 1 ? "" : "s"}
-                              </p>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="flex min-h-0 flex-1 flex-col px-6 pb-14 pt-5">
-                            {heading}
-                            {previewBlock}
-                            {tagsBlock}
-                            <div className="mt-auto pt-4">
-                              <p className="text-[11px] text-muted-foreground">
-                                {words} word{words === 1 ? "" : "s"}
-                              </p>
-                            </div>
-                          </div>
-                        )}
-                      </CardContent>
-
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          closePreview();
-                          actionsTriggerRef.current = event.currentTarget;
-                          const card = event.currentTarget.closest(
-                            '[data-slot="card"]',
-                          ) as HTMLElement | null;
-                          if (card) showActions(note, card, true);
-                        }}
-                        aria-label={`Show actions for ${note.title || "Untitled note"}`}
-                        aria-haspopup="dialog"
-                        aria-expanded={actionsOpen}
-                        className={cn(
-                          "absolute bottom-3 right-3 z-30 flex size-9 items-center justify-center rounded-full border border-border/70 bg-background/95 text-foreground shadow-xl backdrop-blur transition-opacity duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
-                          "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100",
-                          actionsOpen && "opacity-100",
-                        )}
-                      >
-                        <EllipsisIcon className="size-4" aria-hidden />
-                      </button>
-                    </Card>
-                  );
-                })}
-              </div>
-            )}
+                  ))}
+                </div>
+              )}
 
             {nextCursor && (
               <div className="flex justify-center pt-2">

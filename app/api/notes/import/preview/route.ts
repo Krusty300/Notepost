@@ -12,6 +12,7 @@ import {
 } from "@/lib/import-request";
 import { getNoteTags } from "@/lib/notes-query";
 import { prisma } from "@/lib/prisma";
+import { queryLog } from "@/lib/query-timing";
 import { getCurrentUser } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -43,10 +44,12 @@ export async function POST(request: Request) {
   const existing =
     mode === "replace"
       ? []
-      : await prisma.note.findMany({
-          where: { userId: user.id, deletedAt: null },
-          select: { id: true, title: true },
-        });
+      : await queryLog("import.preview.existing", () =>
+          prisma.note.findMany({
+            where: { userId: user.id, deletedAt: null },
+            select: { id: true, title: true },
+          }),
+        );
 
   const outcomes = Object.fromEntries(
     IMPORT_CONFLICT_STRATEGIES.map((strategy) => [

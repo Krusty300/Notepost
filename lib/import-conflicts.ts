@@ -39,6 +39,16 @@ export type ImportPreviewResponse = {
   outcomes: Record<ImportConflictStrategy, ImportOutcome>;
 };
 
+export type ImportResolutionStep =
+  | { action: "skip"; conflict: ImportConflict }
+  | { action: "update"; id: string; note: ImportedNote; conflict: ImportConflict }
+  | {
+      action: "create";
+      note: ImportedNote;
+      renamed: boolean;
+      conflict: ImportConflict | null;
+    };
+
 export function outcomeFromResolution(resolution: ImportResolution): ImportOutcome {
   return {
     createCount: resolution.create.length,
@@ -70,11 +80,14 @@ function uniqueImportTitle(title: string, used: Set<string>) {
   return candidate;
 }
 
-export function resolveImportNotes(
-  notes: ImportedNote[],
+/**
+ * Keeps conflict state between calls so a streaming import can resolve notes
+ * one at a time with the same rules as a whole-file import.
+ */
+export function createImportResolver(
   existing: ExistingNoteTitle[],
   strategy: ImportConflictStrategy,
-): ImportResolution {
+) {
   const idByTitle = new Map<string, string>();
   const usedTitles = new Set<string>();
 
@@ -84,6 +97,43 @@ export function resolveImportNotes(
     usedTitles.add(key);
   }
 
+  return function resolveNote(
+    note: ImportedNote,
+    index = 0,
+  ): ImportResolutionStep {
+    const key = normalizeImportTitle(note.title);
+    const existingId = idByTitle.get(key) ?? null;
+    const isDuplicate = usedTitles.has(key);
+    const conflict: ImportConflict | null =
+      existingId || isDuplicate
+        ? { index, title: note.title, existingId }
+        : null;
+
+    if (conflict) {
+      if (strategy === "skip") return { action: "skip", conflict };
+
+      if (strategy === "update" && existingId) {
+        return { action: "update", id: existingId, note, conflict };
+      }
+    }
+
+    if (isDuplicate || (existingId && strategy === "rename")) {
+      const renamed = uniqueImportTitle(note.title, usedTitles);
+      usedTitles.add(normalizeImportTitle(renamed));
+      return { action: "create", note: { ...note, title: renamed }, renamed: true, conflict };
+    }
+
+    usedTitles.add(key);
+    return { action: "create", note, renamed: false, conflict };
+  };
+}
+
+export function resolveImportNotes(
+  notes: ImportedNote[],
+  existing: ExistingNoteTitle[],
+  strategy: ImportConflictStrategy,
+): ImportResolution {
+  const resolveNote = createImportResolver(existing, strategy);
   const result: ImportResolution = {
     create: [],
     update: [],
@@ -93,34 +143,22 @@ export function resolveImportNotes(
   };
 
   notes.forEach((note, index) => {
-    const key = normalizeImportTitle(note.title);
-    const existingId = idByTitle.get(key) ?? null;
-    const isDuplicate = usedTitles.has(key);
+    const step = resolveNote(note, index);
 
-    if (existingId || isDuplicate) {
-      result.conflicts.push({ index, title: note.title, existingId });
+    if (step.conflict) result.conflicts.push(step.conflict);
 
-      if (strategy === "skip") {
-        result.skipped += 1;
-        return;
-      }
-
-      if (strategy === "update" && existingId) {
-        result.update.push({ id: existingId, note });
-        return;
-      }
-    }
-
-    if (isDuplicate || (existingId && strategy === "rename")) {
-      const renamed = uniqueImportTitle(note.title, usedTitles);
-      result.create.push({ ...note, title: renamed });
-      usedTitles.add(normalizeImportTitle(renamed));
-      result.renamed += 1;
+    if (step.action === "skip") {
+      result.skipped += 1;
       return;
     }
 
-    result.create.push(note);
-    usedTitles.add(key);
+    if (step.action === "update") {
+      result.update.push({ id: step.id, note: step.note });
+      return;
+    }
+
+    result.create.push(step.note);
+    if (step.renamed) result.renamed += 1;
   });
 
   return result;

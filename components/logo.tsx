@@ -11,7 +11,7 @@ export function Logo({ className }: { className?: string }) {
       <Image
         src={NotesLogo}
         alt=""
-        priority
+        preload
         sizes="36px"
         className="size-9 shrink-0 object-contain"
       />

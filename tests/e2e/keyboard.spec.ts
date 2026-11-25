@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { createNote } from "./helpers";
+import { createNote, waitForNotesGrid } from "./helpers";
 
 test("action popover traps focus and returns it to the trigger", async ({
   page,
@@ -8,6 +8,7 @@ test("action popover traps focus and returns it to the trigger", async ({
   const title = `Keyboard actions ${Date.now()}`;
   await createNote(page.request, title);
   await page.goto("/notes");
+  await waitForNotesGrid(page);
 
   const trigger = page.getByRole("button", {
     name: `Show actions for ${title}`,

@@ -9,6 +9,7 @@ import {
   type NotesPageResponse,
 } from "@/lib/notes-shared";
 import { prisma } from "@/lib/prisma";
+import { queryLog } from "@/lib/query-timing";
 
 export type NoteRow = Omit<Note, "createdAt" | "updatedAt" | "deletedAt"> & {
   createdAt: Date | string;
@@ -195,14 +196,16 @@ export function isInvalidCursorError(error: unknown): boolean {
 }
 
 export async function getNoteTags(userId: string): Promise<string[]> {
-  const rows = await prisma.$queryRaw<Array<{ tag: string }>>(Prisma.sql`
-    SELECT DISTINCT "t"."tag" AS tag
-    FROM "note"
-    CROSS JOIN LATERAL unnest("note"."tags") AS "t"("tag")
-    WHERE "note"."userId" = ${userId}
-      AND "note"."deletedAt" IS NULL
-    ORDER BY "t"."tag" ASC
-  `);
+  const rows = await queryLog("notes.tags", () =>
+    prisma.$queryRaw<Array<{ tag: string }>>(Prisma.sql`
+      SELECT DISTINCT "t"."tag" AS tag
+      FROM "note"
+      CROSS JOIN LATERAL unnest("note"."tags") AS "t"("tag")
+      WHERE "note"."userId" = ${userId}
+        AND "note"."deletedAt" IS NULL
+      ORDER BY "t"."tag" ASC
+    `),
+  );
 
   return rows.map((row) => row.tag).filter(Boolean);
 }
@@ -212,11 +215,13 @@ export async function getTrashedNotes(
   limit = TRASH_PAGE_SIZE,
 ): Promise<Note[]> {
   const pageSize = Math.min(Math.max(Math.trunc(limit), 1), TRASH_PAGE_SIZE);
-  const rows = await prisma.note.findMany({
-    where: { userId, deletedAt: { not: null } },
-    orderBy: { deletedAt: "desc" },
-    take: pageSize,
-  });
+  const rows = await queryLog("notes.trash.page", () =>
+    prisma.note.findMany({
+      where: { userId, deletedAt: { not: null } },
+      orderBy: { deletedAt: "desc" },
+      take: pageSize,
+    }),
+  );
 
   return rows.map(serializeNote);
 }
@@ -269,13 +274,15 @@ export async function getNotesPage({
     where = Prisma.sql`${where} AND (${cursorCondition(sort, decodedCursor)})`;
   }
 
-  const rows = await prisma.$queryRaw<NoteRow[]>(Prisma.sql`
-    SELECT "id", "title", "content", "tags", "pinned", "createdAt", "updatedAt"
-    FROM "note"
-    WHERE ${where}
-    ORDER BY ${orderBy[sort]}
-    LIMIT ${pageSize + 1}
-  `);
+  const rows = await queryLog("notes.page", () =>
+    prisma.$queryRaw<NoteRow[]>(Prisma.sql`
+      SELECT "id", "title", "content", "tags", "pinned", "createdAt", "updatedAt"
+      FROM "note"
+      WHERE ${where}
+      ORDER BY ${orderBy[sort]}
+      LIMIT ${pageSize + 1}
+    `),
+  );
 
   const hasMore = rows.length > pageSize;
   const pageRows = hasMore ? rows.slice(0, pageSize) : rows;

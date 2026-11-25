@@ -26,6 +26,11 @@ const components: Components = {
       {children}
     </a>
   ),
+  img: ({ alt, src }) => (
+    // Sanitized Markdown images can be numerous, so defer them like note covers.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={src} alt={alt ?? ""} loading="lazy" decoding="async" />
+  ),
 };
 
 type MarkdownPreviewProps = {

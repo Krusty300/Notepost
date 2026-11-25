@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  createImportResolver,
   normalizeImportTitle,
   outcomeFromResolution,
   resolveImportNotes,
@@ -58,6 +59,23 @@ describe("import conflict resolution", () => {
     ]);
     expect(result.renamed).toBe(2);
     expect(result.skipped).toBe(0);
+  });
+
+  it("keeps conflict state across one-at-a-time streaming calls", () => {
+    const resolve = createImportResolver(existing, "rename");
+
+    expect(resolve(note("Meeting notes"), 0)).toMatchObject({
+      action: "create",
+      renamed: true,
+    });
+    expect(resolve(note("MEETING NOTES"), 1)).toMatchObject({
+      action: "create",
+      renamed: true,
+    });
+    expect(resolve(note("Fresh"), 2)).toMatchObject({
+      action: "create",
+      renamed: false,
+    });
   });
 
   it("summarizes resolution outcomes", () => {
