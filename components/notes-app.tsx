@@ -135,9 +135,9 @@ const INITIAL_QUERY_KEY = "pinned|0||";
 const GRID_MD_BREAKPOINT = 768;
 const GRID_XL_BREAKPOINT = 1280;
 const VIRTUAL_OVERSCAN_ROWS = 3;
-// 22rem card + a 1rem row gutter. The virtualizer measures each row after mount,
+// 24rem card + a 1rem row gutter. The virtualizer measures each row after mount,
 // but a close estimate keeps the first paint steady while cards hydrate.
-const NOTE_ROW_ESTIMATE = 368;
+const NOTE_ROW_ESTIMATE = 400;
 
 const FORMAT_ACTIONS = [
   {
@@ -1664,6 +1664,11 @@ export function NotesApp({
     const readingMinutes = Math.max(1, Math.ceil(words / 220));
     const preview = readableContent.slice(0, 700);
     const coverImageId = imageIds[0];
+    // A cover consumes vertical space, so keep its badge row to one line and
+    // summarize the tags that do not fit instead of pushing the excerpt out.
+    const badgeSlots = coverImageId ? (note.pinned ? 1 : 2) : 3;
+    const visibleTags = note.tags.slice(0, badgeSlots);
+    const hiddenTagCount = note.tags.length - visibleTags.length;
     const actionsOpen = expandedActionsId === note.id;
     const noteHref = `/notes/${note.id}`;
 
@@ -1730,13 +1735,16 @@ export function NotesApp({
           }
         }}
         className={cn(
-          "group relative flex h-[22rem] min-w-0 flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 text-card-foreground shadow-sm transition duration-200 ease-out hover:-translate-y-0.5 hover:border-surface-accent/40 hover:shadow-xl motion-reduce:transition-none motion-reduce:hover:translate-y-0",
+          "group relative flex h-[24rem] min-w-0 flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 text-card-foreground shadow-sm transition duration-200 ease-out hover:-translate-y-0.5 hover:border-surface-accent/40 hover:shadow-xl motion-reduce:transition-none motion-reduce:hover:translate-y-0",
           note.pinned && "ring-1 ring-surface-accent/30",
           selected && "ring-2 ring-surface-accent/50",
         )}
       >
         {coverImageId && (
-          <div className="relative aspect-[16/8] w-full shrink-0 overflow-hidden border-b bg-muted">
+          <div
+            data-note-card-cover=""
+            className="relative h-32 w-full shrink-0 overflow-hidden border-b bg-muted"
+          >
             <Image
               src={imageUrl(coverImageId)}
               alt={`Image attached to ${note.title}`}
@@ -1755,26 +1763,38 @@ export function NotesApp({
         )}
 
         <CardContent className="flex min-h-0 flex-1 flex-col p-0">
-          <div className="flex min-h-0 flex-1 flex-col p-4">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div data-note-card-body="" className="flex min-h-0 flex-1 flex-col p-4">
+            <div
+              data-note-card-badges=""
+              className={cn(
+                "flex min-w-0 items-center gap-1.5",
+                coverImageId ? "flex-nowrap overflow-hidden" : "flex-wrap",
+              )}
+            >
               {note.pinned && (
-                <Badge variant="secondary" className="rounded-full">
+                <Badge
+                  variant="secondary"
+                  className="shrink-0 rounded-full"
+                >
                   <PinIcon className="size-3" aria-hidden />
                   Pinned
                 </Badge>
               )}
-              {note.tags.slice(0, 3).map((tag) => (
+              {visibleTags.map((tag) => (
                 <Badge
                   key={tag}
                   variant="outline"
-                  className="max-w-[8.5rem] truncate rounded-full text-[11px]"
+                  className={cn(
+                    "min-w-0 truncate rounded-full text-[11px]",
+                    coverImageId ? "max-w-[5.5rem]" : "max-w-[8.5rem]",
+                  )}
                 >
                   #{tag}
                 </Badge>
               ))}
-              {note.tags.length > 3 && (
+              {hiddenTagCount > 0 && (
                 <span className="shrink-0 text-[11px] text-muted-foreground">
-                  +{note.tags.length - 3}
+                  +{hiddenTagCount}
                 </span>
               )}
             </div>
@@ -1790,20 +1810,27 @@ export function NotesApp({
               />
               <div className="min-w-0 flex-1">
                 <Link
+                  data-note-card-title=""
                   href={noteHref}
                   {...previewLinkProps}
-                  className="block line-clamp-2 break-words font-sans text-base font-semibold leading-snug tracking-tight hover:text-surface-accent focus-visible:underline"
+                  className="line-clamp-2 break-words font-sans text-base font-semibold leading-snug tracking-tight hover:text-surface-accent focus-visible:underline"
                 >
                   {note.title}
                 </Link>
-                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-                  <span className="inline-flex items-center gap-1.5">
-                    <ClockIcon className="size-3.5" aria-hidden />
+                <div
+                  data-note-card-meta=""
+                  className="mt-2 flex min-w-0 items-center gap-1.5 overflow-hidden text-[11px] text-muted-foreground"
+                >
+                  <ClockIcon className="size-3.5 shrink-0" aria-hidden />
+                  <span className="min-w-0 truncate">
                     {words} word{words === 1 ? "" : "s"} · {readingMinutes} min
                     read
                   </span>
+                  <span className="shrink-0 text-muted-foreground/60" aria-hidden>
+                    ·
+                  </span>
                   <span
-                    className="inline-flex items-center gap-1.5"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap"
                     title={new Date(note.updatedAt).toLocaleString()}
                     suppressHydrationWarning
                   >
@@ -1814,7 +1841,10 @@ export function NotesApp({
               </div>
             </div>
 
-            <div className="relative mt-3 min-h-0 flex-1 overflow-hidden">
+            <div
+              data-note-card-excerpt=""
+              className="relative mt-3 min-h-6 flex-1 overflow-hidden"
+            >
               {preview ? (
                 <MarkdownPreview
                   content={preview}
@@ -1833,7 +1863,10 @@ export function NotesApp({
               )}
             </div>
 
-            <div className="mt-3 flex shrink-0 items-center gap-2 border-t pt-3">
+            <div
+              data-note-card-footer=""
+              className="mt-3 flex shrink-0 items-center gap-2 border-t pt-3"
+            >
               <Link
                 href={noteHref}
                 {...previewLinkProps}
