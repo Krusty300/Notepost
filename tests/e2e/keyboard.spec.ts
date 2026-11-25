@@ -42,6 +42,7 @@ test("shortcuts dialog is keyboard reachable and closable", async ({ page }) => 
 
   await page.keyboard.press("Tab");
   await expect(dialog).toContainText("Ctrl/Cmd + K");
+  await expect(dialog).toContainText("Open the command palette");
 
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);

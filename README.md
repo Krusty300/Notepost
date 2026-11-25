@@ -20,6 +20,9 @@ A free, full-stack notes app built with:
 - Trash/recently-deleted notes with restore, permanent delete, and empty-trash actions; trashed notes keep their images available
 - Note revision history for meaningful edits, with Markdown previews, 30-version/30-day retention, and reversible restores
 - Pin notes, comma-separated tags, server-side search, sorting, and cursor pagination
+- Tag manager that renames or merges tags across active and trashed notes, with a revision snapshot before each change
+- `Ctrl/Cmd + K` command palette for actions, filters, tags, templates, and note search
+- Built-in note templates, `/` slash commands, and a Markdown formatting toolbar in the editor
 - Row-virtualized notes grid with responsive 2/3/4 columns and lazy-loaded note, preview, and Markdown images
 - Optimistic create/update/pin/bulk/delete mutations with rollback and slow-mutation warnings
 - Markdown Write/Preview/Split modes with GFM tables, task lists, links, and code blocks
@@ -116,7 +119,7 @@ Open `http://localhost:3000`, register an account, and start writing notes.
 
 ## Testing
 
-Vitest covers validation defaults, backup parsing, image-reference helpers, import conflict resolution, NDJSON stream framing, and one-at-a-time streaming conflict resolution. Playwright covers pin/trash/undo/bulk flows, trash restore and permanent deletion, revision history, orphan-image cleanup, import preview strategies, backups, cron authentication, user-scoped images, public share links, search filters, virtualized grid rendering, lazy cover images, streaming export/import, axe WCAG A/AA checks, keyboard focus behavior, security headers, and the health endpoint.
+Vitest covers validation defaults, tag normalization/merge helpers, template and slash-command helpers, backup parsing, image-reference helpers, import conflict resolution, NDJSON stream framing, and one-at-a-time streaming conflict resolution. Playwright covers pin/trash/undo/bulk flows, trash restore and permanent deletion, revision history, tag rename/merge, the command palette, templates, slash commands, inline formatting, orphan-image cleanup, import preview strategies, backups, cron authentication, user-scoped images, public share links, search filters, virtualized grid rendering, lazy cover images, streaming export/import, axe WCAG A/AA checks (including the new dialogs), keyboard focus behavior, security headers, and the health endpoint.
 
 Playwright uses a separate `notes_e2e` database so it never touches your notes. Create it once:
 
@@ -161,6 +164,7 @@ The E2E runner applies migrations to `notes_e2e` and starts a production server 
 | `POST` | `/api/notes/:id/revisions/:revisionId/restore` | Restore a revision reversibly |
 | `POST` / `DELETE` | `/api/notes/:id/share` | Create/renew or revoke a tokenized public link |
 | `POST` | `/api/notes/bulk` | Pin, tag, or move multiple notes to trash |
+| `POST` | `/api/notes/tags` | Rename or merge tags with revision snapshots |
 | `GET` | `/api/notes/trash` | List trashed notes |
 | `DELETE` | `/api/notes/trash` | Permanently delete all trashed notes |
 | `POST` / `DELETE` | `/api/notes/trash/:id` | Restore or permanently delete one trashed note |
@@ -192,6 +196,7 @@ app/
   api/notes/[id]/share/route.ts Create/renew/revoke a public link
   api/notes/[id]/revisions/    List and restore note revisions
   api/notes/bulk/route.ts      Bulk note actions
+  api/notes/tags/route.ts      Rename/merge tags with revision snapshots
   api/notes/trash/             List/empty trashed notes
   api/notes/export/route.ts    Streaming JSON backup export with images
   api/notes/import/route.ts    Small backup/Markdown import with conflict resolution
@@ -215,7 +220,9 @@ components/
   auth/                        Flip card, sign-in/up forms, decorations
   landing/                     Sky, stickers, pen trail, notes mock
   ui/                          shadcn-style primitives
-  notes-app.tsx                Notes CRUD UI with Markdown and bulk actions
+  notes-app.tsx                Notes CRUD UI with Markdown, bulk actions, and editor tools
+  command-palette.tsx          Ctrl/Cmd+K command palette
+  tag-manager.tsx              Tag rename/merge dialog
   note-preview.tsx             Title-anchored popover and reusable preview panel
   note-detail.tsx              Full note detail UI
   note-history.tsx             Revision history dialog and restore UI
@@ -231,6 +238,8 @@ lib/
   notes-files.ts               Backup and Markdown frontmatter helpers
   notes-query.ts               Paged active/trash queries and cursors
   notes-shared.ts              Shared note, revision, and backup types
+  tag-manager.ts               Tag normalization, matching, and rewrite helpers
+  templates.ts                 Built-in templates, slash commands, and editor helpers
   revisions.ts                 Revision snapshots, pruning, and change detection
   backups.ts                   Backup building, streaming, storage, and retention
   import-conflicts.ts          Title-based import conflict resolution
@@ -256,7 +265,5 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for environment variables, producti
 
 ## Next features to add
 
-- Tag manager with rename/merge and a command palette
-- Note templates and slash commands
 - PWA offline drafts and push reminders
 - Email verification and password resets with Mailpit

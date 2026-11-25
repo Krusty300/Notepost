@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-import { createNote } from "./helpers";
+import { createNote, waitForNotesGrid } from "./helpers";
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
@@ -52,5 +52,26 @@ test.describe("authenticated pages", () => {
       page.getByRole("dialog", { name: "Version history" }),
     ).toBeVisible();
     await expectNoViolations(page, "note history dialog");
+  });
+
+  test("the command palette has no WCAG A/AA violations", async ({ page }) => {
+    await page.goto("/notes");
+    await waitForNotesGrid(page);
+    await page.getByRole("button", { name: "Open command palette" }).click();
+    await expect(
+      page.getByRole("dialog", { name: "Command palette" }),
+    ).toBeVisible();
+    await expectNoViolations(page, "command palette");
+  });
+
+  test("the tag manager has no WCAG A/AA violations", async ({ page }) => {
+    await createNote(page.request, `A11y tags ${Date.now()}`, "Body", [
+      "a11y-tag",
+    ]);
+    await page.goto("/notes");
+    await waitForNotesGrid(page);
+    await page.getByRole("button", { name: "Manage tags" }).click();
+    await expect(page.getByRole("dialog", { name: "Manage tags" })).toBeVisible();
+    await expectNoViolations(page, "tag manager");
   });
 });

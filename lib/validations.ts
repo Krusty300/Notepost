@@ -1,6 +1,10 @@
 import { z } from "zod";
 
 import { SHARE_EXPIRIES } from "@/lib/notes-shared";
+import {
+  MAX_TAG_LENGTH,
+  normalizeTagValue,
+} from "@/lib/tag-manager";
 
 const noteFields = z.object({
   title: z.string().trim().min(1, "Title is required").max(200),
@@ -24,6 +28,28 @@ export const noteUpdateSchema = noteFields.partial().refine(
 );
 
 export type NoteInput = z.infer<typeof noteSchema>;
+
+export const tagEditSchema = z
+  .object({
+    mode: z.enum(["rename", "merge"]),
+    source: z.string().trim().max(60),
+    target: z.string().trim().max(60),
+  })
+  .transform((value) => ({
+    ...value,
+    source: normalizeTagValue(value.source),
+    target: normalizeTagValue(value.target),
+  }))
+  .refine(
+    (value) =>
+      value.source.length > 0 &&
+      value.source.length <= MAX_TAG_LENGTH &&
+      value.target.length > 0 &&
+      value.target.length <= MAX_TAG_LENGTH,
+    { message: "Tags must be between 1 and 30 characters" },
+  );
+
+export type TagEditInput = z.infer<typeof tagEditSchema>;
 
 export const shareCreateSchema = z.object({
   expiresIn: z.enum(SHARE_EXPIRIES).default("never"),

@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -30,10 +31,12 @@ import {
 } from "lucide-react";
 
 import { AppearanceControls } from "@/components/appearance-controls";
+import { CommandPalette } from "@/components/command-palette";
 import { MarkdownPreview } from "@/components/markdown-preview";
 import { NoteCardActions } from "@/components/note-card-actions";
 import { NotePreview } from "@/components/note-preview";
 import { ShortcutsHelp } from "@/components/shortcuts-help";
+import { TagManager } from "@/components/tag-manager";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -60,7 +63,25 @@ import {
   type Note,
   type NoteSort,
   type NotesPageResponse,
+  type TagEditResponse,
 } from "@/lib/notes-shared";
+import {
+  applyTagEdit as rewriteTags,
+  sameTag,
+  type TagEditMode,
+} from "@/lib/tag-manager";
+import {
+  NOTE_TEMPLATES,
+  SLASH_COMMANDS,
+  applyTemplateToForm,
+  filterSlashCommands,
+  findSlashQuery,
+  formatLines,
+  formatSelection,
+  getTemplate,
+  replaceSlashToken,
+  type SlashQuery,
+} from "@/lib/templates";
 import { cn } from "@/lib/utils";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 
@@ -112,6 +133,80 @@ const GRID_XL_BREAKPOINT = 1280;
 const VIRTUAL_OVERSCAN_ROWS = 3;
 const COVER_ROW_ESTIMATE = 416;
 const TEXT_ROW_ESTIMATE = 240;
+
+const FORMAT_ACTIONS = [
+  {
+    id: "bold",
+    label: "Bold",
+    text: "B",
+    textClass: "font-bold",
+    before: "**",
+    after: "**",
+    placeholder: "bold text",
+  },
+  {
+    id: "italic",
+    label: "Italic",
+    text: "I",
+    textClass: "italic",
+    before: "_",
+    after: "_",
+    placeholder: "italic text",
+  },
+  {
+    id: "code",
+    label: "Inline code",
+    text: "Code",
+    textClass: "font-mono",
+    before: "`",
+    after: "`",
+    placeholder: "code",
+  },
+  {
+    id: "link",
+    label: "Link",
+    text: "Link",
+    textClass: "",
+    before: "[",
+    after: "](https://)",
+    placeholder: "label",
+  },
+  {
+    id: "list",
+    label: "Bulleted list",
+    text: "List",
+    textClass: "",
+    prefix: "- ",
+  },
+  {
+    id: "numbered",
+    label: "Numbered list",
+    text: "1.",
+    textClass: "",
+    prefix: "1. ",
+  },
+  {
+    id: "task",
+    label: "Task list",
+    text: "Task",
+    textClass: "",
+    prefix: "- [ ] ",
+  },
+  {
+    id: "quote",
+    label: "Quote",
+    text: "Quote",
+    textClass: "",
+    prefix: "> ",
+  },
+  {
+    id: "heading",
+    label: "Heading",
+    text: "H2",
+    textClass: "font-semibold",
+    prefix: "## ",
+  },
+] as const;
 
 function getGridColumns() {
   if (typeof window === "undefined") return 2;
@@ -241,6 +336,12 @@ export function NotesApp({
   const [uploadingImage, setUploadingImage] = useState(false);
   const [removingImageId, setRemovingImageId] = useState<string | null>(null);
   const [imageDragActive, setImageDragActive] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [tagManagerOpen, setTagManagerOpen] = useState(false);
+  const [tagManagerBusy, setTagManagerBusy] = useState(false);
+  const [tagManagerError, setTagManagerError] = useState<string | null>(null);
+  const [slashQuery, setSlashQuery] = useState<SlashQuery | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
   const [gridScrollMargin, setGridScrollMargin] = useState(0);
   const gridColumns = useSyncExternalStore(
     subscribeToViewport,
@@ -287,6 +388,7 @@ export function NotesApp({
   const mutationVersionRef = useRef(0);
   const pinRequestsRef = useRef(new Map<string, number>());
   const hasMounted = useRef(false);
+  const slashListId = useId();
 
   const clearDraft = useCallback(() => {
     try {
@@ -323,6 +425,11 @@ export function NotesApp({
     },
     [hideToast],
   );
+
+  const openTagManager = useCallback(() => {
+    setTagManagerError(null);
+    setTagManagerOpen(true);
+  }, []);
 
   useEffect(() => {
     if (toast?.actionLabel) {
@@ -588,6 +695,10 @@ export function NotesApp({
   const tagsKey = effectiveTags.join(",");
   const tagFilterLabel = effectiveTags.map((tag) => `#${tag}`).join(" + ");
   const hasFilters = Boolean(debouncedSearch || pinnedOnly || tagsKey);
+  const slashOptions = useMemo(
+    () => (slashQuery ? filterSlashCommands(slashQuery.query) : []),
+    [slashQuery],
+  );
 
   const visibleNotes = useMemo(() => sortNotes(notes, sort), [notes, sort]);
   const rowCount = Math.ceil(visibleNotes.length / gridColumns);
@@ -737,6 +848,69 @@ export function NotesApp({
     void fetchNotesPage({ cursor: nextCursor, append: true });
   }, [fetchNotesPage, loading, loadingMore, nextCursor]);
 
+  const applyTagEdit = useCallback(
+    async (mode: TagEditMode, source: string, target: string) => {
+      const mutationId = beginMutation(
+        mode === "rename" ? "rename tag" : "merge tags",
+      );
+      setTagManagerBusy(true);
+      setTagManagerError(null);
+
+      try {
+        const response = await fetch("/api/notes/tags", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode, source, target }),
+        });
+
+        if (!response.ok) {
+          const data = (await response.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          throw new Error(data.error ?? "Could not update the tag.");
+        }
+
+        const data = (await response.json()) as TagEditResponse;
+        mutationVersionRef.current += 1;
+
+        setAvailableTags(data.tags);
+        setActiveTags((current) =>
+          Array.from(
+            new Set(
+              current.map((tag) => (sameTag(tag, source) ? target : tag)),
+            ),
+          ),
+        );
+        setNotes((current) =>
+          current.map((note) => ({
+            ...note,
+            tags: rewriteTags(note.tags, source, target),
+          })),
+        );
+        setForm((current) => ({
+          ...current,
+          tags: parseTags(
+            rewriteTags(parseTags(current.tags), source, target).join(", "),
+          ).join(", "),
+        }));
+        setBulkTag((current) => (sameTag(current, source) ? target : current));
+        setTagManagerOpen(false);
+
+        showToast({
+          message: `Tag ${mode === "rename" ? "renamed" : "merged"} — ${data.updated} note${data.updated === 1 ? "" : "s"} updated.`,
+        });
+      } catch (err) {
+        setTagManagerError(
+          err instanceof Error ? err.message : "Could not update the tag.",
+        );
+      } finally {
+        endMutation(mutationId);
+        setTagManagerBusy(false);
+      }
+    },
+    [showToast],
+  );
+
   const persistNote = useCallback(async () => {
     if (saving) return;
 
@@ -822,6 +996,121 @@ export function NotesApp({
       });
     },
     [form.content, markDraftDirty],
+  );
+
+  const updateSlashQuery = useCallback((value: string, caret: number) => {
+    setSlashQuery(findSlashQuery(value, caret));
+    setSlashIndex(0);
+  }, []);
+
+  const applyTemplate = useCallback(
+    (templateId: string) => {
+      const template = getTemplate(templateId);
+      if (!template) return;
+
+      const next = applyTemplateToForm(form, template);
+      markDraftDirty();
+      setForm(next);
+      setEditorMode("write");
+      openDrawer();
+
+      requestAnimationFrame(() => {
+        const textarea = contentRef.current;
+        textarea?.focus({ preventScroll: true });
+        textarea?.setSelectionRange(next.content.length, next.content.length);
+      });
+
+      showToast({ message: `${template.label} template inserted.` });
+    },
+    [form, markDraftDirty, openDrawer, showToast],
+  );
+
+  const applySlashCommand = useCallback(
+    (commandId: string) => {
+      const command = SLASH_COMMANDS.find((item) => item.id === commandId);
+      if (!command) return;
+
+      if (!slashQuery) {
+        setSlashQuery(null);
+        return;
+      }
+
+      const { content, caret } = replaceSlashToken(
+        form.content,
+        slashQuery,
+        command.snippet,
+      );
+
+      markDraftDirty();
+      setForm((current) => ({ ...current, content }));
+      setSlashQuery(null);
+      setSlashIndex(0);
+
+      requestAnimationFrame(() => {
+        const textarea = contentRef.current;
+        textarea?.focus({ preventScroll: true });
+        textarea?.setSelectionRange(caret, caret);
+      });
+    },
+    [form.content, markDraftDirty, slashQuery],
+  );
+
+  const applyFormat = useCallback(
+    (before: string, after: string, placeholder: string) => {
+      const textarea = contentRef.current;
+      if (!textarea) return;
+
+      const result = formatSelection(
+        form.content,
+        textarea.selectionStart,
+        textarea.selectionEnd,
+        before,
+        after,
+        placeholder,
+      );
+
+      markDraftDirty();
+      setForm((current) => ({ ...current, content: result.content }));
+      requestAnimationFrame(() => {
+        textarea.focus({ preventScroll: true });
+        textarea.setSelectionRange(result.selectionStart, result.selectionEnd);
+      });
+    },
+    [form.content, markDraftDirty],
+  );
+
+  const applyLineFormat = useCallback(
+    (prefix: string) => {
+      const textarea = contentRef.current;
+      if (!textarea) return;
+
+      const result = formatLines(
+        form.content,
+        textarea.selectionStart,
+        textarea.selectionEnd,
+        prefix,
+      );
+
+      markDraftDirty();
+      setForm((current) => ({ ...current, content: result.content }));
+      requestAnimationFrame(() => {
+        textarea.focus({ preventScroll: true });
+        textarea.setSelectionRange(result.selectionStart, result.selectionEnd);
+      });
+    },
+    [form.content, markDraftDirty],
+  );
+
+  const handleFormatAction = useCallback(
+    (action: (typeof FORMAT_ACTIONS)[number]) => {
+      if ("prefix" in action) {
+        applyLineFormat(action.prefix);
+        return;
+      }
+
+      applyFormat(action.before, action.after, action.placeholder);
+    },
+    [applyFormat, applyLineFormat],
   );
 
   const uploadImageFiles = useCallback(
@@ -1277,12 +1566,17 @@ export function NotesApp({
       const key = event.key?.toLowerCase();
 
       if (!key) return;
-      if (document.querySelector("[data-shortcuts-dialog]")) return;
+      if (
+        document.querySelector(
+          "[data-shortcuts-dialog], [data-command-palette], [data-tag-manager]",
+        )
+      ) {
+        return;
+      }
 
       if (modifier && key === "k") {
         event.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
+        setPaletteOpen(true);
         return;
       }
 
@@ -1317,7 +1611,7 @@ export function NotesApp({
       if (
         target instanceof Element &&
         target.closest(
-          "[data-note-preview], [data-note-card-actions], [data-shortcuts-dialog], [role='status'], [role='alertdialog']",
+          "[data-note-preview], [data-note-card-actions], [data-shortcuts-dialog], [data-command-palette], [data-tag-manager], [role='status'], [role='alertdialog']",
         )
       ) {
         return;
@@ -1334,7 +1628,10 @@ export function NotesApp({
     void persistNote();
   }
 
-  useFocusTrap({ ref: editorRef, active: drawerOpen });
+  useFocusTrap({
+    ref: editorRef,
+    active: drawerOpen && !paletteOpen && !tagManagerOpen,
+  });
 
   const formHasContent = Boolean(form.title || form.content || form.tags);
   const editorImageIds = useMemo(
@@ -1648,6 +1945,17 @@ export function NotesApp({
           <div className="flex items-center gap-2">
             <AppearanceControls />
             <Separator orientation="vertical" className="h-5" />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label="Open command palette"
+              aria-keyshortcuts="Control+K Meta+K"
+              onClick={() => setPaletteOpen(true)}
+            >
+              <SearchIcon aria-hidden />
+              Command palette
+            </Button>
             <ShortcutsHelp />
             <Button asChild variant="outline" size="sm">
               <Link href="/notes/trash">
@@ -1685,7 +1993,6 @@ export function NotesApp({
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Search notes by title, content, or tag..."
                 aria-label="Search notes"
-                aria-keyshortcuts="Control+K Meta+K"
                 aria-busy={loading || searchPending}
                 className="h-12 bg-card/90 pl-9 backdrop-blur-sm"
               />
@@ -1706,6 +2013,16 @@ export function NotesApp({
               >
                 <PinIcon aria-hidden />
                 Pinned only
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-label="Manage tags"
+                onClick={openTagManager}
+              >
+                <TagsIcon aria-hidden />
+                Manage tags
               </Button>
               {availableTags.length > 0 && (
                 <>
@@ -1992,6 +2309,36 @@ export function NotesApp({
         />
       )}
 
+      <CommandPalette
+        open={paletteOpen}
+        tags={availableTags}
+        notes={notes}
+        pinnedOnly={pinnedOnly}
+        canSave={drawerOpen && Boolean(form.title.trim())}
+        onClose={() => setPaletteOpen(false)}
+        onNewNote={openDrawer}
+        onSaveNote={() => void persistNote()}
+        onManageTags={openTagManager}
+        onApplyTemplate={applyTemplate}
+        onTogglePinnedFilter={() => setPinnedOnly((current) => !current)}
+        onClearFilters={clearFilters}
+        onFilterTag={(tag) => {
+          clearFilters();
+          setActiveTags([tag]);
+        }}
+        onOpenNote={startEditing}
+        onNavigate={(href) => router.push(href)}
+      />
+
+      <TagManager
+        open={tagManagerOpen}
+        tags={availableTags}
+        busy={tagManagerBusy}
+        error={tagManagerError}
+        onClose={() => setTagManagerOpen(false)}
+        onApply={(mode, source, target) => void applyTagEdit(mode, source, target)}
+      />
+
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex flex-col items-center gap-3 px-4 pb-4">
         {toast && (
           <div
@@ -2176,6 +2523,19 @@ export function NotesApp({
                           if (files.length > 0) void uploadImageFiles(files);
                         }}
                       />
+                      <select
+                        aria-label="Insert template"
+                        value=""
+                        onChange={(event) => applyTemplate(event.target.value)}
+                        className="h-7 rounded-md border border-input bg-background px-2 text-[11px]"
+                      >
+                        <option value="">Template...</option>
+                        {NOTE_TEMPLATES.map((template) => (
+                          <option key={template.id} value={template.id} title={template.description}>
+                            {template.label}
+                          </option>
+                        ))}
+                      </select>
                       <Button
                         type="button"
                         size="sm"
@@ -2220,16 +2580,120 @@ export function NotesApp({
                     )}
                   >
                     {editorMode !== "preview" && (
+                      <div
+                        role="toolbar"
+                        aria-label="Text formatting"
+                        className="flex flex-wrap gap-1 rounded-lg border bg-background/40 p-1"
+                      >
+                        {FORMAT_ACTIONS.map((action) => (
+                          <Button
+                            key={action.id}
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            aria-label={action.label}
+                            title={action.label}
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => handleFormatAction(action)}
+                            className={cn(
+                              "h-6 px-2 text-[11px]",
+                              action.textClass,
+                            )}
+                          >
+                            {action.text}
+                          </Button>
+                        ))}
+                      </div>
+                    )}
+
+                    {editorMode !== "preview" && slashQuery && slashOptions.length > 0 && (
+                      <div className="rounded-lg border bg-popover p-1 shadow-lg">
+                        <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                          Slash commands
+                        </p>
+                        <div
+                          id={slashListId}
+                          role="listbox"
+                          aria-label="Slash commands"
+                          className="max-h-52 overflow-y-auto"
+                        >
+                          {slashOptions.map((command, index) => (
+                            <button
+                              key={command.id}
+                              id={`${slashListId}-${index}`}
+                              type="button"
+                              role="option"
+                              aria-selected={index === slashIndex}
+                              onMouseDown={(event) => event.preventDefault()}
+                              onMouseEnter={() => setSlashIndex(index)}
+                              onClick={() => applySlashCommand(command.id)}
+                              className={cn(
+                                "flex w-full items-center justify-between gap-3 rounded-md px-2 py-1.5 text-left text-xs",
+                                index === slashIndex
+                                  ? "bg-accent text-accent-foreground"
+                                  : "hover:bg-muted/60",
+                              )}
+                            >
+                              <span className="font-mono font-medium">
+                                /{command.id}
+                              </span>
+                              <span className="text-muted-foreground">
+                                {command.label}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {editorMode !== "preview" && (
                       <Textarea
                         ref={contentRef}
                         id="note-content"
                         value={form.content}
+                        aria-controls={slashQuery ? slashListId : undefined}
+                        aria-activedescendant={
+                          slashQuery && slashOptions.length > 0
+                            ? `${slashListId}-${slashIndex}`
+                            : undefined
+                        }
                         onChange={(event) => {
                           markDraftDirty();
                           setForm((current) => ({
                             ...current,
                             content: event.target.value,
                           }));
+                          updateSlashQuery(
+                            event.target.value,
+                            event.target.selectionStart ?? event.target.value.length,
+                          );
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape" && slashQuery) {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setSlashQuery(null);
+                            return;
+                          }
+
+                          if (!slashQuery || slashOptions.length === 0) return;
+
+                          if (event.key === "ArrowDown") {
+                            event.preventDefault();
+                            setSlashIndex(
+                              (current) => (current + 1) % slashOptions.length,
+                            );
+                          } else if (event.key === "ArrowUp") {
+                            event.preventDefault();
+                            setSlashIndex(
+                              (current) =>
+                                (current - 1 + slashOptions.length) %
+                                slashOptions.length,
+                            );
+                          } else if (event.key === "Enter" || event.key === "Tab") {
+                            event.preventDefault();
+                            applySlashCommand(slashOptions[slashIndex].id);
+                          }
                         }}
                         onDragEnter={(event) => {
                           event.preventDefault();

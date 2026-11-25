@@ -116,3 +116,10 @@ export type BulkNotesResponse = {
   notes: Note[];
   tags: string[];
 };
+
+export type TagEditResponse = {
+  tags: string[];
+  updated: number;
+  activeUpdated: number;
+  trashedUpdated: number;
+};

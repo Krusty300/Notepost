@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 
 const SHORTCUTS = [
-  { keys: "Ctrl/Cmd + K", description: "Focus note search" },
+  { keys: "Ctrl/Cmd + K", description: "Open the command palette" },
   { keys: "Ctrl/Cmd + S", description: "Save the note you are editing" },
   { keys: "?", description: "Show this shortcut list" },
   { keys: "Esc", description: "Close the editor or an open popover" },
@@ -52,7 +52,7 @@ export function ShortcutsHelp() {
 
       if (
         document.querySelector(
-          "[data-note-preview], [data-note-card-actions], [data-shortcuts-dialog], [data-note-history-dialog], [data-note-editor][data-state='open']",
+          "[data-note-preview], [data-note-card-actions], [data-shortcuts-dialog], [data-command-palette], [data-tag-manager], [data-note-history-dialog], [data-note-editor][data-state='open']",
         )
       ) {
         return;

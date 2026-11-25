@@ -1,0 +1,395 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
+import { SearchIcon } from "lucide-react";
+
+import { Input } from "@/components/ui/input";
+import { NOTE_TEMPLATES } from "@/lib/templates";
+import type { Note, NotesPageResponse } from "@/lib/notes-shared";
+import { useFocusTrap } from "@/lib/use-focus-trap";
+
+type CommandPaletteProps = {
+  open: boolean;
+  tags: string[];
+  notes: Note[];
+  pinnedOnly: boolean;
+  canSave: boolean;
+  onClose: () => void;
+  onNewNote: () => void;
+  onSaveNote: () => void;
+  onManageTags: () => void;
+  onApplyTemplate: (templateId: string) => void;
+  onTogglePinnedFilter: () => void;
+  onClearFilters: () => void;
+  onFilterTag: (tag: string) => void;
+  onOpenNote: (note: Note) => void;
+  onNavigate: (href: string) => void;
+};
+
+type PaletteItem = {
+  id: string;
+  group: string;
+  label: string;
+  hint: string;
+  run: () => void;
+};
+
+export function CommandPalette({
+  open,
+  tags,
+  notes,
+  pinnedOnly,
+  canSave,
+  onClose,
+  onNewNote,
+  onSaveNote,
+  onManageTags,
+  onApplyTemplate,
+  onTogglePinnedFilter,
+  onClearFilters,
+  onFilterTag,
+  onOpenNote,
+  onNavigate,
+}: CommandPaletteProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const headingId = useId();
+  const listId = useId();
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<Note[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  const close = useCallback(() => {
+    if (returnFocusRef.current?.isConnected) {
+      returnFocusRef.current.focus({ preventScroll: true });
+    }
+    onClose();
+  }, [onClose]);
+
+  useFocusTrap({ ref: panelRef, active: open, onEscape: close });
+
+  useEffect(() => {
+    if (!open) return;
+
+    returnFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    queueMicrotask(() => {
+      setQuery("");
+      setResults([]);
+      setActiveIndex(0);
+      requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    });
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && !panelRef.current?.contains(target)) close();
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, [close, open]);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!open || !trimmed) return;
+
+    const controller = new AbortController();
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) setSearching(true);
+    });
+
+    const timeout = setTimeout(() => {
+      void (async () => {
+        try {
+          const params = new URLSearchParams({ q: trimmed.slice(0, 100), limit: "20" });
+          const response = await fetch(`/api/notes?${params.toString()}`, {
+            signal: controller.signal,
+          });
+          if (!response.ok) throw new Error("Search failed");
+          const data = (await response.json()) as NotesPageResponse;
+          if (!controller.signal.aborted) setResults(data.notes);
+        } catch {
+          if (!controller.signal.aborted) setResults([]);
+        } finally {
+          if (!controller.signal.aborted) setSearching(false);
+        }
+      })();
+    }, 150);
+
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [open, query]);
+
+  const commands = useMemo<PaletteItem[]>(() => {
+    const items: PaletteItem[] = [
+      {
+        id: "new-note",
+        group: "Actions",
+        label: "New note",
+        hint: "Open a blank draft",
+        run: onNewNote,
+      },
+      {
+        id: "manage-tags",
+        group: "Actions",
+        label: "Manage tags",
+        hint: "Rename or merge tags",
+        run: onManageTags,
+      },
+      {
+        id: toggleKey,
+        group: "Filters",
+        label: pinnedOnly ? "Show all notes" : "Show pinned notes",
+        hint: "Toggle the pinned filter",
+        run: onTogglePinnedFilter,
+      },
+      {
+        id: "clear-filters",
+        group: "Filters",
+        label: "Clear filters",
+        hint: "Reset search, tags, and pinned",
+        run: onClearFilters,
+      },
+      {
+        id: "open-trash",
+        group: "Navigate",
+        label: "Open trash",
+        hint: "Recently deleted notes",
+        run: () => onNavigate("/notes/trash"),
+      },
+      {
+        id: "open-settings",
+        group: "Navigate",
+        label: "Open settings",
+        hint: "Profile, appearance, and data",
+        run: () => onNavigate("/settings"),
+      },
+    ];
+
+    if (canSave) {
+      items.unshift({
+        id: "save-note",
+        group: "Actions",
+        label: "Save current note",
+        hint: "Same as Ctrl/Cmd + S",
+        run: onSaveNote,
+      });
+    }
+
+    for (const template of NOTE_TEMPLATES) {
+      items.push({
+        id: `template-${template.id}`,
+        group: "Templates",
+        label: `Insert ${template.label}`,
+        hint: template.description,
+        run: () => onApplyTemplate(template.id),
+      });
+    }
+
+    for (const tag of tags) {
+      items.push({
+        id: `tag-${tag}`,
+        group: "Tags",
+        label: `Filter by #${tag}`,
+        hint: "Apply this tag filter",
+        run: () => onFilterTag(tag),
+      });
+    }
+
+    return items;
+  }, [
+    canSave,
+    onApplyTemplate,
+    onClearFilters,
+    onFilterTag,
+    onManageTags,
+    onNavigate,
+    onNewNote,
+    onSaveNote,
+    onTogglePinnedFilter,
+    pinnedOnly,
+    tags,
+  ]);
+
+  const noteItems = useMemo<PaletteItem[]>(() => {
+    const source = query.trim() ? results : notes.slice(0, 5);
+
+    return source.map((note) => ({
+      id: `note-${note.id}`,
+      group: query.trim() ? "Notes" : "Recent notes",
+      label: note.title,
+      hint: note.tags.length > 0 ? note.tags.map((tag) => `#${tag}`).join(" ") : "Open in editor",
+      run: () => onOpenNote(note),
+    }));
+  }, [notes, query, results, onOpenNote]);
+
+  const items = useMemo(() => {
+    const normalized = query.trim().toLocaleLowerCase();
+    const filteredCommands = normalized
+      ? commands.filter((item) =>
+          `${item.label} ${item.hint} ${item.group}`
+            .toLocaleLowerCase()
+            .includes(normalized),
+        )
+      : commands;
+
+    return [...filteredCommands, ...noteItems];
+  }, [commands, noteItems, query]);
+
+  const currentIndex =
+    items.length === 0 ? 0 : Math.min(activeIndex, items.length - 1);
+
+  const runItem = useCallback(
+    (item: PaletteItem | undefined) => {
+      if (!item) return;
+      onClose();
+      item.run();
+    },
+    [onClose],
+  );
+
+  useEffect(() => {
+    if (!open || items.length === 0) return;
+    document
+      .getElementById(`${listId}-${currentIndex}`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [currentIndex, items.length, listId, open]);
+
+  if (!open || typeof document === "undefined") return null;
+
+  return createPortal(
+    <div
+      ref={panelRef}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={headingId}
+      data-command-palette=""
+      tabIndex={-1}
+      className="note-preview-enter fixed left-1/2 top-[12vh] z-[90] w-[min(92vw,40rem)] -translate-x-1/2 overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl"
+    >
+      <div className="border-b px-4 py-3">
+        <h2 id={headingId} className="font-sans text-sm font-semibold">
+          Command palette
+        </h2>
+        <div className="relative mt-2">
+          <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            ref={inputRef}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-controls={listId}
+            aria-expanded={items.length > 0}
+            aria-activedescendant={
+              items.length > 0 ? `${listId}-${currentIndex}` : undefined
+            }
+            aria-label="Search commands and notes"
+            value={query}
+            onChange={(event) => {
+              const value = event.target.value;
+              setQuery(value);
+              setActiveIndex(0);
+              if (!value.trim()) {
+                setResults([]);
+                setSearching(false);
+              }
+            }}
+            onKeyDown={(event) => {
+              if (items.length === 0) return;
+
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                setActiveIndex((current) => (current + 1) % items.length);
+              } else if (event.key === "ArrowUp") {
+                event.preventDefault();
+                setActiveIndex(
+                  (current) => (current - 1 + items.length) % items.length,
+                );
+              } else if (event.key === "Enter") {
+                event.preventDefault();
+                runItem(items[currentIndex]);
+              }
+            }}
+            placeholder="Search commands, tags, and notes..."
+            className="pl-9"
+          />
+        </div>
+      </div>
+
+      <div
+        id={listId}
+        role="listbox"
+        aria-label="Commands and notes"
+        className="max-h-[min(56vh,28rem)] overflow-y-auto p-2"
+      >
+        {items.length === 0 ? (
+          <p className="px-3 py-6 text-center text-sm text-muted-foreground">
+            {searching ? "Searching notes..." : "No matching commands."}
+          </p>
+        ) : (
+          items.map((item, index) => {
+            const showGroup = index === 0 || items[index - 1].group !== item.group;
+
+            return (
+              <div key={item.id}>
+                {showGroup && (
+                  <p
+                    aria-hidden
+                    className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground"
+                  >
+                    {item.group}
+                  </p>
+                )}
+                <button
+                  id={`${listId}-${index}`}
+                  type="button"
+                  role="option"
+                  aria-selected={index === currentIndex}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onMouseEnter={() => setActiveIndex(index)}
+                  onClick={() => runItem(item)}
+                  className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                    index === currentIndex
+                      ? "bg-accent text-accent-foreground"
+                      : "hover:bg-muted/60"
+                  }`}
+                >
+                  <span className="truncate font-medium">{item.label}</span>
+                  <span
+                    className={`shrink-0 truncate text-xs ${
+                      index === currentIndex
+                        ? "text-accent-foreground"
+                        : "text-muted-foreground"
+                    }`}
+                  >
+                    {item.hint}
+                  </span>
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+const toggleKey = "toggle-pinned-filter";
