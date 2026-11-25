@@ -65,7 +65,7 @@ export function AppearanceSettings() {
                 aria-pressed={active}
                 onClick={() => setTheme(option.value)}
                 className={cn(
-                  "flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm transition-colors",
+                  "flex min-h-11 items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm transition-colors",
                   active
                     ? "border-surface-accent bg-surface-accent/10 font-medium"
                     : "hover:bg-accent",
@@ -94,7 +94,7 @@ export function AppearanceSettings() {
               onClick={() => setAccent(option.value)}
               style={{ backgroundColor: option.color }}
               className={cn(
-                "grid size-9 place-items-center rounded-full border border-black/10 transition-transform hover:scale-105",
+                "grid size-11 place-items-center rounded-full border border-black/10 transition-transform hover:scale-105",
                 accent === option.value &&
                   "ring-2 ring-ring ring-offset-2 ring-offset-background",
               )}
@@ -114,7 +114,7 @@ export function AppearanceSettings() {
           aria-pressed={highContrast}
           onClick={() => setHighContrast((value) => !value)}
           className={cn(
-            "mt-3 flex w-full items-center gap-3 rounded-md border px-3 py-2 text-left text-sm transition-colors hover:bg-accent",
+            "mt-3 flex min-h-11 w-full items-center gap-3 rounded-md border px-3 py-2 text-left text-sm transition-colors hover:bg-accent",
             highContrast && "border-surface-accent bg-surface-accent/10",
           )}
         >

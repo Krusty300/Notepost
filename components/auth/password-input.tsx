@@ -18,14 +18,14 @@ export function PasswordInput({
         <Input
           {...props}
           type={visible ? "text" : "password"}
-          className="pr-10"
+          className="h-11 pr-12"
           autoComplete={props.autoComplete ?? "current-password"}
         />
         <Button
           type="button"
           variant="ghost"
           size="icon"
-          className="absolute top-0 right-0 h-9 w-9 text-muted-foreground"
+          className="absolute top-0 right-0 size-11 text-muted-foreground"
           onClick={() => setVisible((value) => !value)}
           aria-label={visible ? "Hide password" : "Show password"}
           aria-controls={props.id}

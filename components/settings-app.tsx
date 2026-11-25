@@ -904,10 +904,18 @@ export function SettingsApp({ user }: SettingsAppProps) {
   }
 
   return (
-    <main id="main-content" className="mx-auto max-w-5xl px-6 py-10">
+    <main
+      id="main-content"
+      className="mx-auto max-w-5xl py-10 pr-[calc(1rem+var(--safe-right))] pl-[calc(1rem+var(--safe-left))] sm:pr-[calc(1.5rem+var(--safe-right))] sm:pl-[calc(1.5rem+var(--safe-left))]"
+    >
       <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <Button asChild variant="ghost" size="sm" className="-ml-3 mb-3">
+          <Button
+            asChild
+            variant="ghost"
+            size="sm"
+            className="-ml-3 mb-3 min-h-11"
+          >
             <Link href="/notes">
               <ArrowLeftIcon aria-hidden />
               Back to notes
@@ -918,12 +926,12 @@ export function SettingsApp({ user }: SettingsAppProps) {
             Manage your profile, appearance, data, and account.
           </p>
         </div>
-        <p className="rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground">
+        <p className="min-w-0 break-all rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground">
           {user.email ?? "Signed in"}
         </p>
       </header>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid min-w-0 gap-6 [&>*]:min-w-0 lg:grid-cols-2">
         <Card className="surface-shadow gap-5">
           <CardHeader>
             <CardTitle>Profile</CardTitle>
@@ -955,7 +963,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                 </p>
               </div>
               <StatusMessage status={profileStatus} />
-              <Button type="submit" disabled={profileBusy}>
+              <Button type="submit" disabled={profileBusy} className="min-h-11">
                 {profileBusy && (
                   <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
                 )}
@@ -1017,7 +1025,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                 </div>
               </div>
               <StatusMessage status={passwordStatus} />
-              <Button type="submit" disabled={passwordBusy}>
+              <Button type="submit" disabled={passwordBusy} className="min-h-11">
                 {passwordBusy && (
                   <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
                 )}
@@ -1076,7 +1084,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                       onClick={() => void removeImage(image.id)}
                       disabled={imageBusyId === image.id}
                       aria-label={`Delete ${image.name}`}
-                      className="size-8 shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      className="size-11 shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
                     >
                       <Trash2Icon className="size-4" />
                     </Button>
@@ -1100,6 +1108,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                   size="sm"
                   onClick={() => void handleCleanupOrphans()}
                   disabled={orphanCount === 0 || cleanupBusy || imageBusyId !== null}
+                  className="min-h-11"
                 >
                   {cleanupBusy && (
                     <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
@@ -1127,6 +1136,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                 variant="outline"
                 onClick={() => void handleJsonExport()}
                 disabled={dataBusy !== null}
+                className="min-h-11"
               >
                 {dataBusy === "json" ? (
                   <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
@@ -1140,6 +1150,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                 variant="outline"
                 onClick={() => void handleZipExport()}
                 disabled={dataBusy !== null}
+                className="min-h-11"
               >
                 {dataBusy === "zip" ? (
                   <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
@@ -1161,7 +1172,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                   onChange={(event) =>
                     setImportMode(event.target.value as "merge" | "replace")
                   }
-                  className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  className="h-11 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
                 >
                   <option value="merge">Add to existing notes</option>
                   <option value="replace">Replace all notes</option>
@@ -1187,6 +1198,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                   }
                   disabled={dataBusy !== null || pendingImport !== null}
                   aria-describedby="import-files-help"
+                  className="min-h-11"
                 />
                 <p id="import-files-help" className="text-[11px] text-muted-foreground">
                   JSON and ZIP backups restore uploaded images. Markdown frontmatter can set title, tags, pinned, createdAt, updatedAt, and deletedAt. Up to {MAX_IMPORT_NOTES} notes and {MAX_IMPORT_IMAGES} images per import.
@@ -1200,6 +1212,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                       type="button"
                       onClick={() => void handleConfirmImport()}
                       disabled={dataBusy !== null}
+                      className="min-h-11"
                     >
                       {dataBusy === "import" ? (
                         <LoaderCircleIcon
@@ -1216,6 +1229,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                       variant="outline"
                       onClick={handleCancelImport}
                       disabled={dataBusy !== null}
+                      className="min-h-11"
                     >
                       Cancel
                     </Button>
@@ -1225,6 +1239,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                     type="button"
                     onClick={() => void handlePreviewImport()}
                     disabled={dataBusy !== null || selectedFiles.length === 0}
+                    className="min-h-11"
                   >
                     {dataBusy === "preview" ? (
                       <LoaderCircleIcon
@@ -1270,7 +1285,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                           key={strategy}
                           htmlFor={`conflict-${strategy}`}
                           className={cn(
-                            "flex cursor-pointer gap-2 rounded-lg border p-3 text-xs",
+                            "flex min-h-11 cursor-pointer gap-2 rounded-lg border p-3 text-xs",
                             conflictStrategy === strategy
                               ? "border-surface-accent bg-background"
                               : "bg-background/40",
@@ -1370,6 +1385,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                 size="sm"
                 onClick={() => void handleCreateBackup()}
                 disabled={backupBusy !== null}
+                className="min-h-11"
               >
                 {backupBusy === "create" ? (
                   <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
@@ -1414,6 +1430,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                         onClick={() => void handleDownloadBackup(backup)}
                         disabled={backupBusy !== null}
                         aria-label={`Download backup from ${backup.createdAt.slice(0, 10)}`}
+                        className="min-h-11"
                       >
                         <DownloadIcon aria-hidden />
                         Download
@@ -1425,7 +1442,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                         onClick={() => void handleDeleteBackup(backup)}
                         disabled={backupBusy !== null}
                         aria-label={`Delete backup from ${backup.createdAt.slice(0, 10)}`}
-                        className="size-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        className="size-11 text-destructive hover:bg-destructive/10 hover:text-destructive"
                       >
                         <Trash2Icon className="size-4" />
                       </Button>
@@ -1465,6 +1482,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                 variant="destructive"
                 onClick={() => void handleDeleteAccount()}
                 disabled={deleteBusy}
+                className="min-h-11"
               >
                 {deleteBusy && (
                   <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
