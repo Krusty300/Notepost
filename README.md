@@ -119,7 +119,7 @@ Open `http://localhost:3000`, register an account, and start writing notes.
 
 ## Testing
 
-Vitest covers validation defaults, tag normalization/merge helpers, template and slash-command helpers, backup parsing, image-reference helpers, import conflict resolution, NDJSON stream framing, and one-at-a-time streaming conflict resolution. Playwright covers pin/trash/undo/bulk flows, trash restore and permanent deletion, revision history, tag rename/merge, the command palette, templates, slash commands, inline formatting, orphan-image cleanup, import preview strategies, backups, cron authentication, user-scoped images, public share links, search filters, virtualized grid rendering, note-card spacing and preview continuity, image-card zone visibility with long content and multiple uploads, lazy cover images, streaming export/import, axe WCAG A/AA checks (including the new dialogs), keyboard focus behavior, mobile P0 regressions (320px header overflow, one-column grid, 44px selection target, touch-visible image removal), security headers, and the health endpoint.
+Vitest covers validation defaults, tag normalization/merge helpers, template and slash-command helpers, backup parsing, image-reference helpers, import conflict resolution, NDJSON stream framing, and one-at-a-time streaming conflict resolution. Playwright covers pin/trash/undo/bulk flows, trash restore and permanent deletion, revision history, tag rename/merge, the command palette, templates, slash commands, inline formatting, orphan-image cleanup, import preview strategies, backups, cron authentication, user-scoped images, public share links, search filters, virtualized grid rendering, note-card spacing and preview continuity, image-card zone visibility with long content and multiple uploads, lazy cover images, streaming export/import, axe WCAG A/AA checks (including the new dialogs), keyboard focus behavior, mobile regressions (320px header overflow, one-column grid, 44px selection target, touch-visible image removal, safe-area dialogs, visual-viewport positioning, scrolling filter chips, and phone action toolbars) on Chromium and WebKit, security headers, and the health endpoint.
 
 Playwright uses a separate `notes_e2e` database so it never touches your notes. Create it once:
 
@@ -132,10 +132,11 @@ Then run:
 ```bash
 npm run build
 npm test
+npx playwright install chromium webkit
 npm run test:e2e
 ```
 
-The E2E runner applies migrations to `notes_e2e` and starts a production server on port `3100`. CI repeats all checks against a temporary Postgres service.
+The E2E runner applies migrations to `notes_e2e` and starts a production server on port `3100`. Desktop Chromium runs the main suite; `mobile-chromium` (Pixel 7) and `mobile-webkit` (iPhone 13) run every `mobile-*.spec.ts` file. CI repeats all checks against a temporary Postgres service.
 
 ## Pages
 

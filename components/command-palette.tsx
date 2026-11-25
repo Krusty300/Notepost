@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
 import { SearchIcon } from "lucide-react";
@@ -14,7 +15,9 @@ import { SearchIcon } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { NOTE_TEMPLATES } from "@/lib/templates";
 import type { Note, NotesPageResponse } from "@/lib/notes-shared";
+import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
+import { useVisualViewport } from "@/lib/use-visual-viewport";
 
 type CommandPaletteProps = {
   open: boolean;
@@ -68,6 +71,9 @@ export function CommandPalette({
   const [results, setResults] = useState<Note[]>([]);
   const [searching, setSearching] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const viewport = useVisualViewport();
+
+  useBodyScrollLock(open);
 
   const close = useCallback(() => {
     if (returnFocusRef.current?.isConnected) {
@@ -275,6 +281,15 @@ export function CommandPalette({
 
   if (!open || typeof document === "undefined") return null;
 
+  const topInViewport = Math.max(12, Math.round(viewport.height * 0.12));
+  const panelStyle: CSSProperties = {
+    top: viewport.offsetTop + topInViewport,
+    left: viewport.offsetLeft + viewport.width / 2,
+    width: Math.max(0, Math.min(640, viewport.width - 24)),
+    maxHeight: Math.max(0, viewport.height - topInViewport - 24),
+  };
+  const listMaxHeight = Math.max(180, viewport.height - topInViewport - 120);
+
   return createPortal(
     <div
       ref={panelRef}
@@ -283,7 +298,8 @@ export function CommandPalette({
       aria-labelledby={headingId}
       data-command-palette=""
       tabIndex={-1}
-      className="note-preview-enter fixed left-1/2 top-[12vh] z-[90] w-[min(92vw,40rem)] -translate-x-1/2 overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl"
+      className="note-preview-enter fixed z-[90] -translate-x-1/2 overflow-y-auto overscroll-contain rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl"
+      style={panelStyle}
     >
       <div className="border-b px-4 py-3">
         <h2 id={headingId} className="font-sans text-sm font-semibold">
@@ -337,7 +353,8 @@ export function CommandPalette({
         id={listId}
         role="listbox"
         aria-label="Commands and notes"
-        className="max-h-[min(56vh,28rem)] overflow-y-auto p-2"
+        className="overflow-y-auto overscroll-contain p-2"
+        style={{ maxHeight: listMaxHeight }}
       >
         {items.length === 0 ? (
           <p className="px-3 py-6 text-center text-sm text-muted-foreground">

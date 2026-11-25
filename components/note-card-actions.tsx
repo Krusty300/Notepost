@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import type { Note } from "@/lib/notes-shared";
 import { cn } from "@/lib/utils";
 import { useFocusTrap } from "@/lib/use-focus-trap";
+import { useVisualViewport } from "@/lib/use-visual-viewport";
 
 const ACTIONS_WIDTH = 216;
 const VIEWPORT_MARGIN = 12;
@@ -58,6 +59,7 @@ export function NoteCardActions({
 }: NoteCardActionsProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<Position | null>(null);
+  const viewport = useVisualViewport();
 
   const closeAndReturnFocus = useCallback(() => {
     onClose();
@@ -76,8 +78,9 @@ export function NoteCardActions({
 
     const anchorRect = anchor.getBoundingClientRect();
     const panelRect = panelRef.current.getBoundingClientRect();
-    const viewportWidth = document.documentElement.clientWidth;
-    const viewportHeight = document.documentElement.clientHeight;
+    const viewportWidth = viewport.width || document.documentElement.clientWidth;
+    const viewportHeight =
+      viewport.height || document.documentElement.clientHeight;
     const width = Math.min(ACTIONS_WIDTH, Math.max(180, viewportWidth - 24));
 
     let left = anchorRect.right - width;
@@ -96,8 +99,12 @@ export function NoteCardActions({
       ),
     );
 
-    setPosition({ top, left, width });
-  }, [anchor, note]);
+    setPosition({
+      top: viewport.offsetTop + top,
+      left: viewport.offsetLeft + left,
+      width,
+    });
+  }, [anchor, note, viewport]);
 
   useEffect(() => {
     if (!autoFocus || !position || !panelRef.current) return;
@@ -116,11 +123,9 @@ export function NoteCardActions({
     };
 
     window.addEventListener("scroll", handleScroll, true);
-    window.addEventListener("resize", onClose);
 
     return () => {
       window.removeEventListener("scroll", handleScroll, true);
-      window.removeEventListener("resize", onClose);
     };
   }, [onClose]);
 

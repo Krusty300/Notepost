@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type FocusEventHandler,
   type PointerEventHandler,
 } from "react";
@@ -88,7 +89,9 @@ import {
   type SlashQuery,
 } from "@/lib/templates";
 import { cn } from "@/lib/utils";
+import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
+import { useVisualViewport } from "@/lib/use-visual-viewport";
 
 type NotesAppProps = {
   user: {
@@ -361,6 +364,13 @@ export function NotesApp({
     getMountedSnapshot,
     getServerMountedSnapshot,
   );
+  const viewport = useVisualViewport();
+  const keyboardInset = Math.max(
+    0,
+    viewport.layoutHeight - (viewport.offsetTop + viewport.height),
+  );
+
+  useBodyScrollLock(drawerOpen);
 
   const previewNote = useMemo(
     () => notes.find((note) => note.id === previewNoteId) ?? null,
@@ -1825,11 +1835,15 @@ export function NotesApp({
                   </span>
                   <span
                     className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap"
-                    title={new Date(note.updatedAt).toLocaleString()}
                     suppressHydrationWarning
+                    data-note-date=""
                   >
                     <CalendarIcon className="size-3.5" aria-hidden />
                     Updated {formatRelativeDate(note.updatedAt)}
+                    <span className="sr-only">
+                      {" "}
+                      ({new Date(note.updatedAt).toLocaleString()})
+                    </span>
                   </span>
                 </div>
               </div>
@@ -1898,6 +1912,14 @@ export function NotesApp({
     );
   }
 
+  const editorStyle: CSSProperties = {
+    bottom: `calc(5rem + var(--safe-bottom) + ${keyboardInset}px)`,
+    maxHeight: Math.max(200, viewport.height - 112),
+  };
+  const editorFormStyle: CSSProperties = {
+    maxHeight: Math.min(680, Math.max(180, viewport.height - 192)),
+  };
+
   return (
     <main
       id="main-content"
@@ -1907,7 +1929,9 @@ export function NotesApp({
       <div
         className={cn(
           "mx-auto w-full max-w-6xl px-6 pt-8",
-          drawerOpen ? "pb-[min(82dvh,700px)] md:pb-32" : "pb-28",
+          drawerOpen
+            ? "pb-[calc(min(82dvh,700px)+var(--safe-bottom))] md:pb-[calc(8rem+var(--safe-bottom))]"
+            : "pb-[calc(7rem+var(--safe-bottom))]",
         )}
       >
         <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
@@ -1983,7 +2007,7 @@ export function NotesApp({
             </div>
 
             <div
-              className="flex flex-wrap items-center gap-2"
+              className="flex max-h-32 flex-wrap items-center gap-2 overflow-y-auto overscroll-contain rounded-lg sm:max-h-none sm:overflow-visible"
               role="group"
               aria-label="Filter notes"
             >
@@ -2323,7 +2347,7 @@ export function NotesApp({
         onApply={(mode, source, target) => void applyTagEdit(mode, source, target)}
       />
 
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex flex-col items-center gap-3 px-4 pb-4">
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex flex-col items-center gap-3 pb-[calc(1rem+var(--safe-bottom))] pr-[calc(1rem+var(--safe-right))] pl-[calc(1rem+var(--safe-left))]">
         {toast && (
           <div
             ref={toastRef}
@@ -2362,7 +2386,7 @@ export function NotesApp({
         {drawerOpen && (
           <span
             aria-hidden
-            className="pointer-events-none absolute bottom-[4.625rem] left-1/2 hidden size-3 -translate-x-1/2 rotate-45 border-b border-r border-border/80 bg-card/95 md:block"
+            className="pointer-events-none absolute bottom-[calc(4.625rem+var(--safe-bottom))] left-1/2 hidden size-3 -translate-x-1/2 rotate-45 border-b border-r border-border/80 bg-card/95 md:block"
           />
         )}
 
@@ -2378,11 +2402,12 @@ export function NotesApp({
           data-note-editor=""
           data-state={drawerOpen ? "open" : "closed"}
           className={cn(
-            "note-editor surface-shadow font-sans pointer-events-auto fixed inset-x-3 bottom-20 z-50 mx-auto w-auto max-w-6xl overflow-hidden rounded-2xl border border-border/80 bg-card/95 shadow-2xl backdrop-blur-xl transition duration-200 ease-out motion-reduce:transition-none md:inset-x-auto md:bottom-20 md:left-1/2 md:right-auto md:w-[min(56rem,calc(100vw-4rem))] md:-translate-x-1/2",
+            "note-editor surface-shadow font-sans pointer-events-auto fixed inset-x-3 z-50 mx-auto w-auto max-w-6xl overflow-hidden rounded-2xl border border-border/80 bg-card/95 shadow-2xl backdrop-blur-xl transition duration-200 ease-out motion-reduce:transition-none md:inset-x-auto md:left-1/2 md:right-auto md:w-[min(56rem,calc(100vw-4rem))] md:-translate-x-1/2",
             drawerOpen
               ? "visible translate-y-0 opacity-100"
               : "invisible pointer-events-none translate-y-3 opacity-0",
           )}
+          style={editorStyle}
         >
           <div
             onTouchStart={handleDrawerTouchStart}
@@ -2426,7 +2451,8 @@ export function NotesApp({
             <form
               onSubmit={handleFormSubmit}
               aria-busy={saving}
-              className="max-h-[min(76dvh,680px)] overflow-y-auto p-4"
+              className="overflow-y-auto overscroll-contain p-4"
+              style={editorFormStyle}
             >
               <div className="grid gap-4 md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
                 <div className="space-y-3">
@@ -2515,7 +2541,11 @@ export function NotesApp({
                       >
                         <option value="">Template...</option>
                         {NOTE_TEMPLATES.map((template) => (
-                          <option key={template.id} value={template.id} title={template.description}>
+                          <option
+                            key={template.id}
+                            value={template.id}
+                            aria-label={`${template.label}: ${template.description}`}
+                          >
                             {template.label}
                           </option>
                         ))}

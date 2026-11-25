@@ -1062,7 +1062,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                       className="size-14 shrink-0 rounded-lg object-cover"
                     />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium" title={image.name}>
+                      <p className="truncate text-sm font-medium">
                         {image.name}
                       </p>
                       <p className="text-[11px] text-muted-foreground">

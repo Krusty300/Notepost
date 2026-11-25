@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   HistoryIcon,
@@ -16,7 +22,9 @@ import {
   type Note,
   type RevisionsResponse,
 } from "@/lib/notes-shared";
+import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
+import { useVisualViewport } from "@/lib/use-visual-viewport";
 
 type NoteHistoryProps = {
   noteId: string;
@@ -33,6 +41,9 @@ export function NoteHistory({ noteId, noteTitle, onRestored }: NoteHistoryProps)
   const panelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const headingId = useId();
+  const viewport = useVisualViewport();
+
+  useBodyScrollLock(open);
 
   const close = () => setOpen(false);
   const closeAndReturnFocus = () => {
@@ -99,6 +110,13 @@ export function NoteHistory({ noteId, noteTitle, onRestored }: NoteHistoryProps)
     }
   }
 
+  const panelStyle: CSSProperties = {
+    top: viewport.offsetTop + viewport.height / 2,
+    left: viewport.offsetLeft + viewport.width / 2,
+    width: Math.max(0, Math.min(640, viewport.width - 24)),
+    maxHeight: Math.max(0, viewport.height - 24),
+  };
+
   return (
     <>
       <Button
@@ -131,7 +149,8 @@ export function NoteHistory({ noteId, noteTitle, onRestored }: NoteHistoryProps)
               aria-labelledby={headingId}
               data-note-history-dialog=""
               tabIndex={-1}
-              className="surface-shadow fixed left-1/2 top-1/2 z-[90] flex max-h-[min(85dvh,44rem)] w-[min(94vw,40rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border bg-popover p-0 text-popover-foreground shadow-2xl"
+              className="surface-shadow fixed z-[90] flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border bg-popover p-0 text-popover-foreground shadow-2xl"
+              style={panelStyle}
             >
               <div className="flex items-start justify-between gap-3 border-b px-5 py-4">
                 <div>
@@ -156,7 +175,7 @@ export function NoteHistory({ noteId, noteTitle, onRestored }: NoteHistoryProps)
                 </Button>
               </div>
 
-              <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
                 {loading ? (
                   <p
                     role="status"
@@ -193,13 +212,17 @@ export function NoteHistory({ noteId, noteTitle, onRestored }: NoteHistoryProps)
                             <p
                               className="mt-1 text-xs text-muted-foreground"
                               suppressHydrationWarning
-                              title={new Date(revision.createdAt).toLocaleString()}
+                              data-revision-date=""
                             >
                               {index === 0 ? "Latest · " : ""}
                               {formatRelativeDate(revision.createdAt)}
                               {revision.tags.length > 0
                                 ? ` · #${revision.tags.join(" #")}`
                                 : ""}
+                              <span className="sr-only">
+                                {" "}
+                                ({new Date(revision.createdAt).toLocaleString()})
+                              </span>
                             </p>
                           </div>
                           <Button

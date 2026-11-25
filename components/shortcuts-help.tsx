@@ -1,11 +1,19 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { createPortal } from "react-dom";
 import { KeyboardIcon, XIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
+import { useVisualViewport } from "@/lib/use-visual-viewport";
 
 const SHORTCUTS = [
   { keys: "Ctrl/Cmd + K", description: "Open the command palette" },
@@ -20,6 +28,9 @@ export function ShortcutsHelp() {
   const panelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const headingId = useId();
+  const viewport = useVisualViewport();
+
+  useBodyScrollLock(open);
 
   const close = () => setOpen(false);
 
@@ -66,6 +77,13 @@ export function ShortcutsHelp() {
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, []);
 
+  const panelStyle: CSSProperties = {
+    top: viewport.offsetTop + viewport.height / 2,
+    left: viewport.offsetLeft + viewport.width / 2,
+    width: Math.max(0, Math.min(416, viewport.width - 24)),
+    maxHeight: Math.max(0, viewport.height - 24),
+  };
+
   return (
     <>
       <Button
@@ -92,7 +110,8 @@ export function ShortcutsHelp() {
             aria-labelledby={headingId}
             data-shortcuts-dialog=""
             tabIndex={-1}
-            className="note-preview-enter fixed left-1/2 top-1/2 z-[90] w-[min(92vw,26rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-popover p-5 text-popover-foreground shadow-2xl"
+            className="note-preview-enter fixed z-[90] -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain rounded-2xl border border-border bg-popover p-5 text-popover-foreground shadow-2xl"
+            style={panelStyle}
           >
             <div className="flex items-start justify-between gap-3">
               <div>

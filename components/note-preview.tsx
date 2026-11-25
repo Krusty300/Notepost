@@ -39,6 +39,7 @@ import {
 } from "@/lib/notes-shared";
 import { cn } from "@/lib/utils";
 import { useFocusTrap } from "@/lib/use-focus-trap";
+import { useVisualViewport } from "@/lib/use-visual-viewport";
 
 const PREVIEW_WIDTH = 352;
 const PREVIEW_MAX_HEIGHT = 560;
@@ -192,19 +193,27 @@ export function NotePreviewPanel({
             </span>
             <span
               className="inline-flex items-center gap-1.5"
-              title={new Date(note.createdAt).toLocaleString()}
               suppressHydrationWarning
+              data-note-date=""
             >
               <CalendarIcon className="size-3.5" aria-hidden />
               Created {formatRelativeDate(note.createdAt)}
+              <span className="sr-only">
+                {" "}
+                ({new Date(note.createdAt).toLocaleString()})
+              </span>
             </span>
             <span
               className="inline-flex items-center gap-1.5"
-              title={new Date(note.updatedAt).toLocaleString()}
               suppressHydrationWarning
+              data-note-date=""
             >
               <CalendarIcon className="size-3.5" aria-hidden />
               Updated {formatRelativeDate(note.updatedAt)}
+              <span className="sr-only">
+                {" "}
+                ({new Date(note.updatedAt).toLocaleString()})
+              </span>
             </span>
           </div>
 
@@ -290,6 +299,7 @@ export function NotePreview({
   const headingId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<Position | null>(null);
+  const viewport = useVisualViewport();
 
   const closeAndReturnFocus = useCallback(() => {
     onClose();
@@ -308,8 +318,9 @@ export function NotePreview({
 
     const anchorRect = anchor.getBoundingClientRect();
     const panelRect = panelRef.current.getBoundingClientRect();
-    const viewportWidth = document.documentElement.clientWidth;
-    const viewportHeight = document.documentElement.clientHeight;
+    const viewportWidth = viewport.width || document.documentElement.clientWidth;
+    const viewportHeight =
+      viewport.height || document.documentElement.clientHeight;
     const width = Math.min(PREVIEW_WIDTH, Math.max(180, viewportWidth - 24));
     const maxHeight = Math.max(240, Math.min(PREVIEW_MAX_HEIGHT, viewportHeight - 24));
 
@@ -336,8 +347,13 @@ export function NotePreview({
       ),
     );
 
-    setPosition({ top, left, width, maxHeight });
-  }, [anchor, note]);
+    setPosition({
+      top: viewport.offsetTop + top,
+      left: viewport.offsetLeft + left,
+      width,
+      maxHeight,
+    });
+  }, [anchor, note, viewport]);
 
   useEffect(() => {
     const handleScroll = (event: Event) => {
@@ -347,11 +363,9 @@ export function NotePreview({
     };
 
     window.addEventListener("scroll", handleScroll, true);
-    window.addEventListener("resize", onClose);
 
     return () => {
       window.removeEventListener("scroll", handleScroll, true);
-      window.removeEventListener("resize", onClose);
     };
   }, [onClose]);
 

@@ -203,7 +203,11 @@ export function NoteDetail({
             </Link>
           </Button>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="toolbar"
+            aria-label="Note actions"
+            className="flex max-w-full items-center gap-2 overflow-x-auto overscroll-contain pb-1 [&>*]:shrink-0 sm:flex-wrap sm:overflow-visible sm:pb-0"
+          >
             <Button
               type="button"
               variant="outline"
@@ -311,19 +315,27 @@ export function NoteDetail({
             </span>
             <span
               className="inline-flex items-center gap-1.5"
-              title={new Date(current.createdAt).toLocaleString()}
               suppressHydrationWarning
+              data-note-date=""
             >
               <CalendarIcon className="size-3.5" aria-hidden />
               Created {formatRelativeDate(current.createdAt)}
+              <span className="sr-only">
+                {" "}
+                ({new Date(current.createdAt).toLocaleString()})
+              </span>
             </span>
             <span
               className="inline-flex items-center gap-1.5"
-              title={new Date(current.updatedAt).toLocaleString()}
               suppressHydrationWarning
+              data-note-date=""
             >
               <CalendarIcon className="size-3.5" aria-hidden />
               Updated {formatRelativeDate(current.updatedAt)}
+              <span className="sr-only">
+                {" "}
+                ({new Date(current.updatedAt).toLocaleString()})
+              </span>
             </span>
           </div>
 

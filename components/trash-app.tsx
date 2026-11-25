@@ -196,15 +196,14 @@ export function TrashApp({ notes: initialNotes }: TrashAppProps) {
                           {note.title || "Untitled note"}
                         </p>
                         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                          <span
-                            suppressHydrationWarning
-                            title={
-                              note.deletedAt
-                                ? new Date(note.deletedAt).toLocaleString()
-                                : undefined
-                            }
-                          >
+                          <span suppressHydrationWarning data-note-date="">
                             Deleted {formatRelativeDate(note.deletedAt ?? note.updatedAt)}
+                            {note.deletedAt && (
+                              <span className="sr-only">
+                                {" "}
+                                ({new Date(note.deletedAt).toLocaleString()})
+                              </span>
+                            )}
                           </span>
                           {note.tags.slice(0, 3).map((tag) => (
                             <Badge

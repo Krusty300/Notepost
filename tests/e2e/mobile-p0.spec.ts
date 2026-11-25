@@ -75,22 +75,22 @@ test("image remove controls stay visible on touch devices", async ({
   const detailRemove = page.getByRole("button", {
     name: "Remove image from note",
   });
-  const detailMetrics = await detailRemove.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return {
-      opacity: style.opacity,
-      height: Math.round(element.getBoundingClientRect().height),
-    };
-  });
+  await expect(detailRemove).toBeVisible();
+  const detailMetrics = await detailRemove.evaluate((element) => ({
+    opacity: getComputedStyle(element).opacity,
+    height: Math.round(element.getBoundingClientRect().height),
+  }));
   expect(detailMetrics.opacity).toBe("1");
   expect(detailMetrics.height).toBeGreaterThanOrEqual(44);
 
   await page.goto("/notes");
   await waitForNotesGrid(page);
-  await page
+  await page.getByRole("textbox", { name: "Search notes" }).fill(title);
+  const actionsTrigger = page
     .getByRole("button", { name: `Show actions for ${title}` })
-    .first()
-    .tap();
+    .first();
+  await expect(actionsTrigger).toBeVisible();
+  await actionsTrigger.tap();
   const dialog = page.getByRole("dialog", { name: `Actions for ${title}` });
   await dialog.getByRole("button", { name: "Edit" }).tap();
   await expect(page.locator("[data-note-editor]")).toBeVisible();
@@ -98,6 +98,7 @@ test("image remove controls stay visible on touch devices", async ({
   const editorRemove = page.getByRole("button", {
     name: "Remove attached image",
   });
+  await expect(editorRemove).toBeVisible();
   const editorMetrics = await editorRemove.evaluate((element) => {
     const style = getComputedStyle(element);
     return {
@@ -107,6 +108,137 @@ test("image remove controls stay visible on touch devices", async ({
   });
   expect(editorMetrics.opacity).toBe("1");
   expect(editorMetrics.height).toBeGreaterThanOrEqual(44);
+});
+
+test("safe-area viewport and dialogs fit the visible phone area", async ({
+  page,
+}) => {
+  await page.goto("/notes");
+  await waitForNotesGrid(page);
+
+  const viewportContent = await page
+    .locator('meta[name="viewport"]')
+    .getAttribute("content");
+  expect(viewportContent).toContain("viewport-fit=cover");
+
+  await page.getByRole("button", { name: "Open command palette" }).tap();
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await expect(palette).toBeVisible();
+
+  const paletteState = await page.evaluate(() => {
+    const element = document.querySelector("[data-command-palette]");
+    const rect = element?.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    return {
+      bodyOverflow: document.body.style.overflow,
+      rect: rect ? { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right } : null,
+      viewport: viewport
+        ? {
+            top: viewport.offsetTop,
+            bottom: viewport.offsetTop + viewport.height,
+            left: viewport.offsetLeft,
+            right: viewport.offsetLeft + viewport.width,
+          }
+        : null,
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    };
+  });
+
+  expect(paletteState.bodyOverflow).toBe("hidden");
+  expect(paletteState.rect).not.toBeNull();
+  expect(paletteState.viewport).not.toBeNull();
+  expect(paletteState.rect!.top).toBeGreaterThanOrEqual(paletteState.viewport!.top - 1);
+  expect(paletteState.rect!.bottom).toBeLessThanOrEqual(paletteState.viewport!.bottom + 1);
+  expect(paletteState.rect!.left).toBeGreaterThanOrEqual(paletteState.viewport!.left - 1);
+  expect(paletteState.rect!.right).toBeLessThanOrEqual(paletteState.viewport!.right + 1);
+  expect(paletteState.scrollWidth).toBeLessThanOrEqual(paletteState.clientWidth + 1);
+
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
+});
+
+test("dialogs follow a shrunk visual viewport", async ({ page, browserName }) => {
+  test.skip(
+    browserName === "webkit",
+    "WebKit is exercised with real device metrics in the other mobile tests.",
+  );
+
+  await page.goto("/notes");
+  await waitForNotesGrid(page);
+  await page.evaluate(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    Object.defineProperty(viewport, "height", { configurable: true, value: 420 });
+    Object.defineProperty(viewport, "offsetTop", { configurable: true, value: 80 });
+    viewport.dispatchEvent(new Event("resize"));
+  });
+
+  await page.getByRole("button", { name: "Open command palette" }).tap();
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await expect(palette).toBeVisible();
+
+  const box = await palette.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.y).toBeGreaterThanOrEqual(79);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(501);
+});
+
+test("filter chips scroll without widening the page", async ({ page }) => {
+  const stamp = Date.now();
+  const tags = Array.from({ length: 10 }, (_, index) => `chip-${stamp}-${index}`);
+  await createNote(page.request, `Mobile chips ${stamp}`, "Body", tags);
+  await page.goto("/notes");
+  await waitForNotesGrid(page);
+
+  const group = page.getByRole("group", { name: "Filter notes" });
+  const metrics = await group.evaluate((element) => ({
+    clientHeight: element.clientHeight,
+    scrollHeight: element.scrollHeight,
+  }));
+  expect(metrics.clientHeight).toBeLessThanOrEqual(128);
+  expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight);
+
+  const lastTag = group.getByRole("button", { name: `Filter by tag ${tags[9]}` });
+  await lastTag.tap();
+  await expect(lastTag).toHaveAttribute("aria-pressed", "true");
+
+  const pageMetrics = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+  expect(pageMetrics.scrollWidth).toBeLessThanOrEqual(pageMetrics.clientWidth + 1);
+});
+
+test("note action toolbar and metadata fit a phone", async ({ page }) => {
+  const title = `Mobile toolbar ${Date.now()}`;
+  const note = await createNote(page.request, title, "Body");
+  await page.goto(`/notes/${note.id}`);
+
+  const toolbar = page.getByRole("toolbar", { name: "Note actions" });
+  const toolbarMetrics = await toolbar.evaluate((element) => ({
+    width: Math.round(element.getBoundingClientRect().width),
+    clientWidth: element.clientWidth,
+    scrollWidth: element.scrollWidth,
+  }));
+  expect(toolbarMetrics.width).toBeLessThanOrEqual(320);
+  expect(toolbarMetrics.scrollWidth).toBeGreaterThanOrEqual(toolbarMetrics.clientWidth);
+
+  await toolbar.getByRole("button", { name: "Pin", exact: true }).tap();
+  await expect(
+    toolbar.getByRole("button", { name: "Unpin", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+
+  const dates = page.locator("[data-note-date]");
+  await expect(dates).toHaveCount(2);
+  await expect(dates.first()).toContainText(String(new Date().getFullYear()));
+
+  const pageMetrics = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+  expect(pageMetrics.scrollWidth).toBeLessThanOrEqual(pageMetrics.clientWidth + 1);
 });
 
 test.describe("signed-out auth header", () => {

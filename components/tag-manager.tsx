@@ -1,13 +1,21 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { TagEditMode } from "@/lib/tag-manager";
+import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
+import { useVisualViewport } from "@/lib/use-visual-viewport";
 
 type TagManagerProps = {
   open: boolean;
@@ -35,6 +43,9 @@ export function TagManager({
   const [mode, setMode] = useState<TagEditMode>("rename");
   const [source, setSource] = useState("");
   const [target, setTarget] = useState("");
+  const viewport = useVisualViewport();
+
+  useBodyScrollLock(open);
 
   const close = () => {
     if (returnFocusRef.current?.isConnected) {
@@ -66,6 +77,12 @@ export function TagManager({
 
   const mergeTargets = tags.filter((tag) => tag !== source);
   const canSubmit = Boolean(source && target.trim() && !busy);
+  const panelStyle: CSSProperties = {
+    top: viewport.offsetTop + viewport.height / 2,
+    left: viewport.offsetLeft + viewport.width / 2,
+    width: Math.max(0, Math.min(480, viewport.width - 24)),
+    maxHeight: Math.max(0, viewport.height - 24),
+  };
 
   return createPortal(
     <div
@@ -75,7 +92,8 @@ export function TagManager({
       aria-labelledby={headingId}
       data-tag-manager=""
       tabIndex={-1}
-      className="note-preview-enter fixed left-1/2 top-1/2 z-[90] w-[min(92vw,30rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-popover p-5 text-popover-foreground shadow-2xl"
+      className="note-preview-enter fixed z-[90] -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain rounded-2xl border border-border bg-popover p-5 text-popover-foreground shadow-2xl"
+      style={panelStyle}
     >
       <h2 id={headingId} className="font-sans text-base font-semibold">
         Manage tags

@@ -20,6 +20,7 @@ import {
   type ShareExpiry,
 } from "@/lib/notes-shared";
 import { cn } from "@/lib/utils";
+import { useVisualViewport } from "@/lib/use-visual-viewport";
 
 type Position = {
   top: number;
@@ -67,6 +68,7 @@ export function ShareNote({
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [position, setPosition] = useState<Position | null>(null);
+  const viewport = useVisualViewport();
 
   useEffect(
     () => () => {
@@ -83,10 +85,14 @@ export function ShareNote({
       const panelRect = panelRef.current?.getBoundingClientRect();
       if (!anchorRect || !panelRect) return;
 
-      const viewportWidth = document.documentElement.clientWidth;
-      const viewportHeight = document.documentElement.clientHeight;
+      const viewportWidth = viewport.width || document.documentElement.clientWidth;
+      const viewportHeight =
+        viewport.height || document.documentElement.clientHeight;
       const margin = 12;
-      const width = panelRect.width || Math.min(336, viewportWidth - margin * 2);
+      const width = Math.min(
+        panelRect.width || 336,
+        Math.max(180, viewportWidth - margin * 2),
+      );
 
       let left = anchorRect.right - width;
       left = Math.min(
@@ -103,7 +109,10 @@ export function ShareNote({
         Math.max(margin, viewportHeight - panelRect.height - margin),
       );
 
-      setPosition({ top, left });
+      setPosition({
+        top: viewport.offsetTop + top,
+        left: viewport.offsetLeft + left,
+      });
     };
 
     updatePosition();
@@ -114,7 +123,7 @@ export function ShareNote({
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
     };
-  }, [open]);
+  }, [open, viewport]);
 
   useEffect(() => {
     if (!open) return;
@@ -246,11 +255,13 @@ export function ShareNote({
             role="dialog"
             aria-label={`Share ${noteTitle || "note"}`}
             data-share-panel=""
-            className="note-preview-enter fixed z-[80] w-[min(21rem,calc(100vw-1.5rem))] rounded-2xl border border-border bg-popover/95 p-4 text-popover-foreground shadow-xl backdrop-blur-sm"
+            className="note-preview-enter fixed z-[80] overflow-y-auto overscroll-contain rounded-2xl border border-border bg-popover/95 p-4 text-popover-foreground shadow-xl backdrop-blur-sm"
             style={{
               position: "fixed",
               top: position?.top ?? 0,
               left: position?.left ?? 0,
+              width: Math.min(336, Math.max(180, viewport.width - 24)),
+              maxHeight: Math.max(180, viewport.height - 24),
               visibility: position ? "visible" : "hidden",
             }}
           >
