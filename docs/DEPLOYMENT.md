@@ -19,8 +19,9 @@ This app runs as a standard Next.js 16 Node server with PostgreSQL 17. It does n
 | `BETTER_AUTH_SECRET` | Yes | Generate with `npx auth secret`; must be at least 32 characters |
 | `BETTER_AUTH_URL` | Yes | Public HTTPS origin, e.g. `https://notes.example.com` |
 | `NEXT_PUBLIC_APP_URL` | Yes | Same public HTTPS origin as `BETTER_AUTH_URL` |
+| `CRON_SECRET` | No | Long random secret (16+ characters) that enables scheduled backups; generate with `openssl rand -hex 32` |
 
-Keep `.env` out of version control. `.env.example` is the only environment file tracked by Git.
+If `CRON_SECRET` is unset, `/api/cron/backups` returns HTTP 503 and the Settings page reports that scheduled backups are not configured. Keep `.env` out of version control. `.env.example` is the only environment file tracked by Git.
 
 ## Production steps
 
@@ -82,11 +83,28 @@ If the database query fails, it returns HTTP 503 with `"status": "error"` and `"
 
 The CSP is a baseline that permits Next.js framework inline scripts and styles. A stricter nonce-based CSP requires every page to be dynamically rendered; that tradeoff is documented in the Next.js CSP guide and is intentionally not enabled here to preserve static landing/auth pages.
 
-## Backups
+## Backups and recovery
 
-- Users can export JSON or ZIP backups (including images) from **Settings → Data**.
-- Also back up PostgreSQL itself with `pg_dump`; uploaded images live in the `NoteImage` table.
+- Users can export JSON or ZIP backups (including images) from **Settings → Data**, or save a snapshot from **Settings → Backups**.
+- Stored snapshots include trashed notes and `deletedAt` metadata. Each account keeps at most 30 snapshots, including the newest 12 scheduled ones.
+- **Settings → Backups** also shows whether scheduled backups are configured and lets users download or delete saved snapshots.
+- Notes are soft-deleted into **/notes/trash**, where they can be restored or permanently deleted. Trashed notes keep their image references available.
+- Meaningful title/content/tag edits create revisions. The latest 30 revisions are kept for 30 days and can be restored from the note detail **History** dialog. Restores create a revision first, so they are reversible.
+- Unused image uploads can be cleaned up from **Settings → Image library**; uploads referenced by active notes, trashed notes, or revisions are retained.
+- Imports show a preview with title-conflict resolution (`skip`, `update`, or `rename`) before anything changes.
+- Also back up PostgreSQL itself with `pg_dump`; uploaded images, revisions, and saved snapshots live in the same database.
 - Store backups outside the application host and test restores periodically.
+
+### Scheduled backups
+
+Set `CRON_SECRET` and call the cron endpoint from your scheduler, hosted cron service, or CI schedule. Both `GET` and `POST` are accepted:
+
+```bash
+curl -X POST https://notes.example.com/api/cron/backups \
+  -H "Authorization: Bearer $CRON_SECRET"
+```
+
+The endpoint creates one scheduled snapshot per user and returns counts plus any per-user failures. Keep this route out of browsers and caches; it is authenticated only by the bearer secret.
 
 ## Dependency audit
 

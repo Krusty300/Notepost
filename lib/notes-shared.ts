@@ -55,12 +55,51 @@ export type Note = {
   pinned: boolean;
   createdAt: string;
   updatedAt: string;
+  deletedAt?: string | null;
 };
 
 export type NotesPageResponse = {
   notes: Note[];
   nextCursor: string | null;
   tags: string[];
+};
+
+export const REVISION_LIMIT = 30;
+export const REVISION_RETENTION_DAYS = 30;
+export const TRASH_PAGE_SIZE = 100;
+export const SCHEDULED_BACKUP_LIMIT = 12;
+export const BACKUP_LIMIT = 30;
+
+export type NoteRevision = {
+  id: string;
+  noteId: string;
+  title: string;
+  content: string;
+  tags: string[];
+  pinned: boolean;
+  createdAt: string;
+};
+
+export type RevisionsResponse = {
+  revisions: NoteRevision[];
+  limit: number;
+  retentionDays: number;
+};
+
+export type BackupMeta = {
+  id: string;
+  source: "manual" | "scheduled";
+  label: string | null;
+  size: number;
+  notes: number;
+  images: number;
+  createdAt: string;
+};
+
+export type BackupsResponse = {
+  backups: BackupMeta[];
+  cronConfigured: boolean;
+  scheduledLimit: number;
 };
 
 export const BULK_ACTIONS = [

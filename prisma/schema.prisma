@@ -18,8 +18,10 @@ model User {
   sessions      Session[]
   accounts      Account[]
   notes         Note[]
+  revisions     NoteRevision[]
   images        NoteImage[]
   shares        NoteShare[]
+  backups       Backup[]
 
   @@map("user")
 }
@@ -69,20 +71,57 @@ model Verification {
 }
 
 model Note {
+  id        String    @id @default(cuid())
+  title     String
+  content   String    @db.Text
+  tags      String[]  @default([])
+  pinned    Boolean   @default(false)
+  deletedAt DateTime?
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  share     NoteShare?
+  revisions NoteRevision[]
+
+  @@index([userId, deletedAt, updatedAt])
+  @@index([userId, deletedAt, pinned(sort: Desc), updatedAt(sort: Desc)])
+  @@index([userId, updatedAt])
+  @@index([userId, pinned(sort: Desc), updatedAt(sort: Desc)])
+  @@map("note")
+}
+
+model NoteRevision {
   id        String   @id @default(cuid())
+  noteId    String
+  note      Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   title     String
   content   String   @db.Text
   tags      String[] @default([])
   pinned    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([noteId, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("note_revision")
+}
+
+model Backup {
+  id        String   @id @default(cuid())
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  share     NoteShare?
+  source    String   @default("manual")
+  label     String?
+  data      String   @db.Text
+  size      Int
+  notes     Int
+  images    Int
+  createdAt DateTime @default(now())
 
-  @@index([userId, updatedAt])
-  @@index([userId, pinned(sort: Desc), updatedAt(sort: Desc)])
-  @@map("note")
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("backup")
 }
 
 model NoteShare {

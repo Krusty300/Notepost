@@ -1,23 +1,15 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
 
-import { MAX_IMAGE_BYTES, remapImageReferences } from "@/lib/images-shared";
+import { extractImageIds, remapImageReferences } from "@/lib/images-shared";
+import { resolveImportNotes } from "@/lib/import-conflicts";
 import {
-  backupImageSchema,
-  MAX_IMPORT_IMAGE_BYTES,
-  MAX_IMPORT_IMAGES,
-  MAX_IMPORT_NOTES,
-  importedNoteSchema,
-} from "@/lib/notes-files";
+  importRequestSchema,
+  validateImportImages,
+} from "@/lib/import-request";
 import { getNoteTags } from "@/lib/notes-query";
 import { prisma } from "@/lib/prisma";
+import { createRevision } from "@/lib/revisions";
 import { getCurrentUser } from "@/lib/session";
-
-const importNotesSchema = z.object({
-  mode: z.enum(["merge", "replace"]).default("merge"),
-  notes: z.array(importedNoteSchema).min(1).max(MAX_IMPORT_NOTES),
-  images: z.array(backupImageSchema).max(MAX_IMPORT_IMAGES).optional(),
-});
 
 export async function POST(request: Request) {
   const user = await getCurrentUser();
@@ -27,7 +19,7 @@ export async function POST(request: Request) {
   }
 
   const body = await request.json().catch(() => null);
-  const parsed = importNotesSchema.safeParse(body);
+  const parsed = importRequestSchema.safeParse(body);
 
   if (!parsed.success) {
     return NextResponse.json(
@@ -36,28 +28,37 @@ export async function POST(request: Request) {
     );
   }
 
-  const { mode, notes, images = [] } = parsed.data;
+  const { mode, conflictStrategy, notes, images = [] } = parsed.data;
+  const imageError = validateImportImages(images);
 
-  // Validate the decoded base64 payload, not the size claimed in the backup.
-  const decodedSizes = images.map(
-    (image) => Buffer.from(image.data, "base64").byteLength,
+  if (imageError) {
+    return NextResponse.json({ error: imageError }, { status: 413 });
+  }
+
+  const existing = await prisma.note.findMany({
+    where: { userId: user.id, deletedAt: null },
+  });
+  const resolution =
+    mode === "replace"
+      ? {
+          create: notes,
+          update: [],
+          skipped: 0,
+          renamed: 0,
+          conflicts: [],
+        }
+      : resolveImportNotes(notes, existing, conflictStrategy);
+
+  const writtenNotes = [
+    ...resolution.create,
+    ...resolution.update.map((entry) => entry.note),
+  ];
+  const referencedImageIds = new Set(
+    writtenNotes.flatMap((note) => extractImageIds(note.content)),
   );
-
-  if (decodedSizes.some((bytes) => bytes > MAX_IMAGE_BYTES)) {
-    return NextResponse.json(
-      { error: "An imported image exceeds the 5 MB limit." },
-      { status: 413 },
-    );
-  }
-
-  const totalImageBytes = decodedSizes.reduce((sum, bytes) => sum + bytes, 0);
-
-  if (totalImageBytes > MAX_IMPORT_IMAGE_BYTES) {
-    return NextResponse.json(
-      { error: "The imported images are too large (100 MB limit)." },
-      { status: 413 },
-    );
-  }
+  const importedImages = images.filter((image) =>
+    referencedImageIds.has(image.id),
+  );
 
   const imageIdMap: Record<string, string> = {};
 
@@ -67,7 +68,7 @@ export async function POST(request: Request) {
       await tx.noteImage.deleteMany({ where: { userId: user.id } });
     }
 
-    for (const image of images) {
+    for (const image of importedImages) {
       const created = await tx.noteImage.create({
         data: {
           name: image.name,
@@ -75,16 +76,37 @@ export async function POST(request: Request) {
           size: image.size,
           data: new Uint8Array(Buffer.from(image.data, "base64")),
           userId: user.id,
-          ...(image.createdAt
-            ? { createdAt: new Date(image.createdAt) }
-            : {}),
+          ...(image.createdAt ? { createdAt: new Date(image.createdAt) } : {}),
         },
       });
 
       imageIdMap[image.id] = created.id;
     }
 
-    for (const note of notes) {
+    for (const update of resolution.update) {
+      const current = existing.find((note) => note.id === update.id);
+      if (!current) continue;
+
+      await createRevision(tx, current);
+
+      const { title, content, tags, pinned, createdAt, updatedAt, deletedAt } =
+        update.note;
+
+      await tx.note.update({
+        where: { id: update.id },
+        data: {
+          title,
+          content: remapImageReferences(content, imageIdMap),
+          tags,
+          pinned,
+          ...(createdAt ? { createdAt: new Date(createdAt) } : {}),
+          ...(updatedAt ? { updatedAt: new Date(updatedAt) } : {}),
+          ...(deletedAt ? { deletedAt: new Date(deletedAt) } : { deletedAt: null }),
+        },
+      });
+    }
+
+    for (const note of resolution.create) {
       await tx.note.create({
         data: {
           title: note.title,
@@ -94,15 +116,24 @@ export async function POST(request: Request) {
           userId: user.id,
           ...(note.createdAt ? { createdAt: new Date(note.createdAt) } : {}),
           ...(note.updatedAt ? { updatedAt: new Date(note.updatedAt) } : {}),
+          ...(note.deletedAt
+            ? { deletedAt: new Date(note.deletedAt) }
+            : { deletedAt: null }),
         },
       });
     }
   });
 
   return NextResponse.json({
-    imported: notes.length,
-    importedImages: images.length,
+    imported: resolution.create.length + resolution.update.length,
+    importedImages: importedImages.length,
+    created: resolution.create.length,
+    updated: resolution.update.length,
+    skipped: resolution.skipped,
+    renamed: resolution.renamed,
+    conflicts: resolution.conflicts.length,
     mode,
+    conflictStrategy,
     tags: await getNoteTags(user.id),
   });
 }

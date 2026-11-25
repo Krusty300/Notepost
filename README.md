@@ -16,12 +16,16 @@ A free, full-stack notes app built with:
 - Title-anchored hover/focus preview popovers with metadata, an image cover, Markdown excerpt, and an **Open full note** link
 - Tokenized public share links with optional expiry, rotation, and revocation from the note detail page
 - Public `/notes/:id/preview?token=...` page with token-scoped image access; the same route stays owner-only when opened without a token
-- Dedicated note detail view with rendered Markdown, pin/edit/preview/share/copy/download actions, and delete confirmation
+- Dedicated note detail view with rendered Markdown, pin/edit/preview/share/copy/download actions, trash confirmation, and version history
+- Trash/recently-deleted notes with restore, permanent delete, and empty-trash actions; trashed notes keep their images available
+- Note revision history for meaningful edits, with Markdown previews, 30-version/30-day retention, and reversible restores
 - Pin notes, comma-separated tags, server-side search, sorting, and cursor pagination
 - Markdown Write/Preview/Split modes with GFM tables, task lists, links, and code blocks
 - User-scoped image uploads from the editor by button, paste, or drag/drop, with removal from notes and the settings image library
 - JSON and ZIP backups that include uploaded images and remap image references on import
-- Bulk pin/unpin, tag, and delete actions with one delayed request and undo
+- Import preview with `skip`, `update`, or `rename` conflict resolution before changes are applied
+- Saved backups in Settings, optional scheduled snapshots via `CRON_SECRET`, and unused-image cleanup that protects trash and revision references
+- Bulk pin/unpin, tag, and move-to-trash actions with one delayed request and undo
 - Appearance controls, account settings, password change, and account deletion
 - Autosave-style form with loading, draft, and error states
 - Per-user data isolation enforced in every API route
@@ -66,7 +70,7 @@ A local `.env` is already present in this workspace (git ignores `.env*`). Befor
 npx auth secret
 ```
 
-Put the result in `BETTER_AUTH_SECRET` and set `BETTER_AUTH_URL` / `NEXT_PUBLIC_APP_URL` to your real domain. These values are validated at server startup; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for production details.
+Put the result in `BETTER_AUTH_SECRET` and set `BETTER_AUTH_URL` / `NEXT_PUBLIC_APP_URL` to your real domain. These values are validated at server startup. `CRON_SECRET` is optional; set it to a long random value when you want scheduled backups. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for production details.
 
 ### 4. Create database tables
 
@@ -108,7 +112,7 @@ Open `http://localhost:3000`, register an account, and start writing notes.
 
 ## Testing
 
-Vitest covers validation defaults, backup parsing, and image-reference helpers. Playwright covers pin/delete/undo/bulk flows, user-scoped images, public share links, search filters, axe WCAG A/AA checks, keyboard focus behavior, security headers, and the health endpoint.
+Vitest covers validation defaults, backup parsing, image-reference helpers, and import conflict resolution. Playwright covers pin/trash/undo/bulk flows, trash restore and permanent deletion, revision history, orphan-image cleanup, import preview strategies, backups, cron authentication, user-scoped images, public share links, search filters, axe WCAG A/AA checks, keyboard focus behavior, security headers, and the health endpoint.
 
 Playwright uses a separate `notes_e2e` database so it never touches your notes. Create it once:
 
@@ -135,7 +139,8 @@ The E2E runner applies migrations to `notes_e2e` and starts a production server 
 | `/notes` | Protected notes grid, search, tags, bulk actions, and floating editor popover |
 | `/notes/:id` | Protected full note detail view with public sharing controls |
 | `/notes/:id/preview` | Owner-only private preview, or public preview when a valid `?token=` is present |
-| `/settings` | Protected account, appearance, data, and image settings |
+| `/notes/trash` | Protected recently-deleted notes with restore and permanent delete |
+| `/settings` | Protected account, appearance, data, backups, and image settings |
 
 ## API routes
 
@@ -143,19 +148,29 @@ The E2E runner applies migrations to `notes_e2e` and starts a production server 
 | --- | --- | --- |
 | `GET` / `POST` | `/api/auth/[...all]` | Better Auth endpoints |
 | `GET` | `/api/health` | Unauthenticated database health check |
-| `GET` | `/api/notes` | List the signed-in user's notes |
+| `GET` | `/api/notes` | List the signed-in user's active notes |
 | `POST` | `/api/notes` | Create a note |
-| `GET` | `/api/notes/:id` | Get one note |
-| `PATCH` | `/api/notes/:id` | Update a note |
-| `DELETE` | `/api/notes/:id` | Delete a note |
+| `GET` | `/api/notes/:id` | Get one active note |
+| `PATCH` | `/api/notes/:id` | Update a note and snapshot a meaningful revision |
+| `DELETE` | `/api/notes/:id` | Move a note to trash |
+| `GET` | `/api/notes/:id/revisions` | List saved revisions for a note |
+| `POST` | `/api/notes/:id/revisions/:revisionId/restore` | Restore a revision reversibly |
 | `POST` / `DELETE` | `/api/notes/:id/share` | Create/renew or revoke a tokenized public link |
-| `POST` | `/api/notes/bulk` | Pin, tag, or delete multiple notes |
+| `POST` | `/api/notes/bulk` | Pin, tag, or move multiple notes to trash |
+| `GET` | `/api/notes/trash` | List trashed notes |
+| `DELETE` | `/api/notes/trash` | Permanently delete all trashed notes |
+| `POST` / `DELETE` | `/api/notes/trash/:id` | Restore or permanently delete one trashed note |
 | `GET` | `/api/notes/export` | Download all notes and images as JSON |
-| `POST` | `/api/notes/import` | Restore notes/images from JSON, ZIP, or parsed Markdown |
-| `GET` / `POST` | `/api/images` | List uploaded images or upload a new image |
+| `POST` | `/api/notes/import/preview` | Preview imports and title conflicts |
+| `POST` | `/api/notes/import` | Restore notes/images with conflict resolution |
+| `GET` / `POST` | `/api/images` | List uploaded images (with orphan counts) or upload one |
 | `GET` / `DELETE` | `/api/images/:id` | Serve or delete an uploaded image |
+| `GET` / `POST` | `/api/images/orphans` | Count or delete images with no active/trash/revision reference |
+| `GET` / `POST` | `/api/backups` | List or create saved snapshots |
+| `GET` / `DELETE` | `/api/backups/:id` | Download or delete a saved snapshot |
+| `GET` / `POST` | `/api/cron/backups` | Secret-authenticated scheduled snapshot run |
 
-All note and image routes require an authenticated session and filter by the current user's ID, except token-authorized preview requests. Public share tokens are hashed with SHA-256 before storage, shown to the creator once, and can be rotated or revoked at any time. Public image access is limited to images referenced by the shared note. Uploads accept PNG, JPEG, WebP, GIF, and AVIF up to 5 MB each and are stored in Postgres.
+All note and image routes require an authenticated session and filter by the current user's ID, except token-authorized preview requests. `/api/cron/backups` is the only other non-session route: it requires `Authorization: Bearer <CRON_SECRET>` and returns 503 when cron is not configured. Public share tokens are hashed with SHA-256 before storage, shown to the creator once, and can be rotated or revoked at any time. Public image access is limited to images referenced by an active shared note. Uploads accept PNG, JPEG, WebP, GIF, and AVIF up to 5 MB each and are stored in Postgres.
 
 ## Project structure
 
@@ -166,17 +181,24 @@ app/
   api/notes/route.ts           List/create notes
   api/notes/[id]/route.ts      Read/update/delete a note
   api/notes/[id]/share/route.ts Create/renew/revoke a public link
+  api/notes/[id]/revisions/    List and restore note revisions
   api/notes/bulk/route.ts      Bulk note actions
+  api/notes/trash/             List/empty trashed notes
   api/notes/export/route.ts    JSON backup export with images
-  api/notes/import/route.ts    Backup/Markdown import with image remapping
+  api/notes/import/route.ts    Backup/Markdown import with conflict resolution
+  api/notes/import/preview/    Preview imports before applying them
+  api/backups/                 List/create/download/delete saved snapshots
+  api/cron/backups/route.ts    Secret-authenticated scheduled backups
   api/images/route.ts          List/upload user-scoped images
   api/images/[id]/route.ts     Serve/delete one image, including token-scoped public access
+  api/images/orphans/route.ts  Count/delete unused images
   (auth)/layout.tsx            Shared two-column auth shell
   (auth)/login/page.tsx        Sign-in card
   (auth)/register/page.tsx     Sign-up card
   notes/page.tsx               Protected notes page
   notes/[id]/page.tsx          Protected full note detail page
   notes/[id]/preview/page.tsx  Private owner preview and tokenized public preview
+  notes/trash/page.tsx         Protected trash/recently-deleted notes
   settings/page.tsx            Protected settings page
   page.tsx                     Landing page
 components/
@@ -186,6 +208,8 @@ components/
   notes-app.tsx                Notes CRUD UI with Markdown and bulk actions
   note-preview.tsx             Title-anchored popover and reusable preview panel
   note-detail.tsx              Full note detail UI
+  note-history.tsx             Revision history dialog and restore UI
+  trash-app.tsx                Trash list with restore/permanent delete
   share-note.tsx               Public link create/renew/revoke popover
   markdown-preview.tsx         Sanitized GFM preview
   settings-app.tsx             Profile, appearance, data, and account settings
@@ -195,9 +219,14 @@ lib/
   env.ts                       Validated server environment contract
   auth-client.ts               Better Auth React client
   notes-files.ts               Backup and Markdown frontmatter helpers
-  notes-query.ts               Paged notes queries and cursors
-  notes-shared.ts              Shared note types, share expiry options, and link helpers
+  notes-query.ts               Paged active/trash queries and cursors
+  notes-shared.ts              Shared note, revision, and backup types
+  revisions.ts                 Revision snapshots, pruning, and change detection
+  backups.ts                   Backup building, storage, and retention
+  import-conflicts.ts          Title-based import conflict resolution
+  import-request.ts            Shared import validation and image byte checks
   images-shared.ts             Image URL, token, extraction, and backup helpers
+  image-store.ts               Image metadata, orphan detection, and cleanup
   share-links.ts               Share token generation, hashing, expiry, and authorization
   prisma.ts                    Prisma client + pg adapter
   session.ts                   Server-side session helper
@@ -214,7 +243,6 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for environment variables, producti
 
 ## Next features to add
 
-- Trash/recently-deleted notes and revision history
 - Tag manager with rename/merge and a command palette
 - Note templates and slash commands
 - PWA offline drafts and push reminders

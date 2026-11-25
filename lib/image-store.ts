@@ -27,41 +27,86 @@ export function serializeImageMeta(image: {
 }
 
 export async function stripImageFromNotes(userId: string, imageId: string) {
-  const notes = await prisma.note.findMany({
-    where: { userId, content: { contains: imageUrl(imageId) } },
-    select: { id: true, content: true },
-  });
+  const [notes, revisions] = await Promise.all([
+    prisma.note.findMany({
+      where: { userId, content: { contains: imageUrl(imageId) } },
+      select: { id: true, content: true },
+    }),
+    prisma.noteRevision.findMany({
+      where: { userId, content: { contains: imageUrl(imageId) } },
+      select: { id: true, content: true },
+    }),
+  ]);
 
-  await prisma.$transaction(
-    notes.map((note) =>
+  await prisma.$transaction([
+    ...notes.map((note) =>
       prisma.note.update({
         where: { id: note.id },
         data: { content: stripImageReferences(note.content, imageId) },
       }),
     ),
-  );
+    ...revisions.map((revision) =>
+      prisma.noteRevision.update({
+        where: { id: revision.id },
+        data: { content: stripImageReferences(revision.content, imageId) },
+      }),
+    ),
+  ]);
 }
 
-export async function pruneUnusedImages(userId: string) {
-  const [notes, images] = await Promise.all([
+// Images belong to the user, not to one note. Trashed notes and revision
+// snapshots still count as references so recovery never points at a missing
+// upload. Only uploads that no active note, trashed note, or revision uses are
+// considered orphans.
+async function collectImageUsage(userId: string) {
+  const [notes, revisions, images] = await Promise.all([
     prisma.note.findMany({
+      where: { userId },
+      select: { content: true },
+    }),
+    prisma.noteRevision.findMany({
       where: { userId },
       select: { content: true },
     }),
     prisma.noteImage.findMany({
       where: { userId },
-      select: { id: true },
+      select: { id: true, name: true, mimeType: true, size: true, createdAt: true },
     }),
   ]);
 
-  const usedIds = new Set(notes.flatMap((note) => extractImageIds(note.content)));
-  const unusedIds = images
-    .map((image) => image.id)
-    .filter((id) => !usedIds.has(id));
+  const usedIds = new Set([
+    ...notes.flatMap((note) => extractImageIds(note.content)),
+    ...revisions.flatMap((revision) => extractImageIds(revision.content)),
+  ]);
 
-  if (unusedIds.length === 0) return;
+  return { images, usedIds };
+}
+
+export async function getOrphanImages(userId: string): Promise<NoteImageMeta[]> {
+  const { images, usedIds } = await collectImageUsage(userId);
+
+  return images
+    .filter((image) => !usedIds.has(image.id))
+    .map(serializeImageMeta);
+}
+
+export async function deleteOrphanImages(userId: string) {
+  const orphans = await getOrphanImages(userId);
+
+  if (orphans.length === 0) {
+    return { deleted: 0, bytes: 0 };
+  }
 
   await prisma.noteImage.deleteMany({
-    where: { id: { in: unusedIds }, userId },
+    where: { id: { in: orphans.map((image) => image.id) }, userId },
   });
+
+  return {
+    deleted: orphans.length,
+    bytes: orphans.reduce((sum, image) => sum + image.size, 0),
+  };
+}
+
+export async function pruneUnusedImages(userId: string) {
+  await deleteOrphanImages(userId);
 }

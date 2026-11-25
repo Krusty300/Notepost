@@ -1,6 +1,4 @@
 import { NextResponse } from "next/server";
-
-import { pruneUnusedImages } from "@/lib/image-store";
 import { z } from "zod";
 
 import type { Note as PrismaNote } from "@/generated/prisma/client";
@@ -13,6 +11,7 @@ import {
   type BulkNotesResponse,
 } from "@/lib/notes-shared";
 import { prisma } from "@/lib/prisma";
+import { createRevision, hasMeaningfulUpdate } from "@/lib/revisions";
 import { getCurrentUser } from "@/lib/session";
 
 const bulkNotesSchema = z
@@ -51,39 +50,49 @@ export async function POST(request: Request) {
   const tag = parsed.data.tag?.replace(/^#/, "") || undefined;
 
   const notes = await prisma.note.findMany({
-    where: { id: { in: ids }, userId: user.id },
+    where: { id: { in: ids }, userId: user.id, deletedAt: null },
   });
 
   let updatedNotes: PrismaNote[] = [];
 
   if (action === "pin" || action === "unpin") {
     await prisma.note.updateMany({
-      where: { id: { in: ids }, userId: user.id },
+      where: { id: { in: ids }, userId: user.id, deletedAt: null },
       data: { pinned: action === "pin" },
     });
 
     updatedNotes = await prisma.note.findMany({
-      where: { id: { in: ids }, userId: user.id },
+      where: { id: { in: ids }, userId: user.id, deletedAt: null },
     });
   } else if (action === "delete") {
-    await prisma.note.deleteMany({
-      where: { id: { in: ids }, userId: user.id },
+    await prisma.note.updateMany({
+      where: { id: { in: ids }, userId: user.id, deletedAt: null },
+      data: { deletedAt: new Date() },
     });
-    await pruneUnusedImages(user.id);
   } else if (tag) {
-    updatedNotes = await prisma.$transaction(
-      notes.map((note) =>
-        prisma.note.update({
-          where: { id: note.id },
-          data: {
-            tags:
-              action === "addTag"
-                ? Array.from(new Set([...note.tags, tag])).slice(0, 10)
-                : note.tags.filter((item) => item !== tag),
-          },
-        }),
-      ),
-    );
+    updatedNotes = await prisma.$transaction(async (tx) => {
+      const updates: PrismaNote[] = [];
+
+      for (const note of notes) {
+        const tags =
+          action === "addTag"
+            ? Array.from(new Set([...note.tags, tag])).slice(0, 10)
+            : note.tags.filter((item) => item !== tag);
+
+        if (hasMeaningfulUpdate(note, { tags })) {
+          await createRevision(tx, note);
+        }
+
+        updates.push(
+          await tx.note.update({
+            where: { id: note.id },
+            data: { tags },
+          }),
+        );
+      }
+
+      return updates;
+    });
   }
 
   const response: BulkNotesResponse = {

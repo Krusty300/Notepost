@@ -1060,14 +1060,18 @@ export function NotesApp({
           }),
         });
 
-        if (!response.ok) throw new Error("Could not delete the selected notes.");
+        if (!response.ok) {
+          throw new Error("Could not move the selected notes to trash.");
+        }
 
         const data = (await response.json()) as BulkNotesResponse;
         setAvailableTags(data.tags);
       } catch {
         mutationVersionRef.current += 1;
         setNotes((current) => restoreSnapshots(current, snapshots, sort));
-        setError("Could not delete the selected notes. They have been restored.");
+        setError(
+          "Could not move the selected notes to trash. They have been restored.",
+        );
       }
     };
 
@@ -1077,7 +1081,7 @@ export function NotesApp({
     );
 
     showToast({
-      message: `Deleted ${count} note${count === 1 ? "" : "s"}.`,
+      message: `Moved ${count} note${count === 1 ? "" : "s"} to trash.`,
       actionLabel: "Undo",
       onAction: () => {
         const pending = bulkDeleteTimers.current.get(bulkId);
@@ -1110,7 +1114,7 @@ export function NotesApp({
           const response = await fetch(`/api/notes/${note.id}`, {
             method: "DELETE",
           });
-          if (!response.ok) throw new Error("Could not delete the note.");
+          if (!response.ok) throw new Error("Could not move the note to trash.");
         } catch {
           mutationVersionRef.current += 1;
           setNotes((current) => {
@@ -1119,7 +1123,7 @@ export function NotesApp({
             restored.splice(Math.min(index, restored.length), 0, note);
             return sortNotes(restored, sort);
           });
-          setError("Could not delete the note. It has been restored.");
+          setError("Could not move the note to trash. It has been restored.");
         }
       };
 
@@ -1129,7 +1133,7 @@ export function NotesApp({
       );
 
       showToast({
-        message: `Deleted “${note.title || "Untitled note"}”.`,
+        message: `Moved “${note.title || "Untitled note"}” to trash.`,
         actionLabel: "Undo",
         onAction: () => {
           const pending = deleteTimers.current.get(note.id);
@@ -1267,6 +1271,12 @@ export function NotesApp({
             <AppearanceControls />
             <Separator orientation="vertical" className="h-5" />
             <ShortcutsHelp />
+            <Button asChild variant="outline" size="sm">
+              <Link href="/notes/trash">
+                <Trash2Icon aria-hidden />
+                Trash
+              </Link>
+            </Button>
             <Button asChild variant="outline" size="sm">
               <Link href="/settings">
                 <SettingsIcon aria-hidden />

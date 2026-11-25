@@ -34,6 +34,8 @@ export default defineConfig({
       BETTER_AUTH_SECRET: "e2e-only-secret-please-change-in-production-123456",
       BETTER_AUTH_URL: baseURL,
       NEXT_PUBLIC_APP_URL: baseURL,
+      CRON_SECRET:
+        process.env.CRON_SECRET ?? "e2e-only-cron-secret-please-change-me",
     },
   },
 });

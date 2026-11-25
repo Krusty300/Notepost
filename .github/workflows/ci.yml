@@ -33,6 +33,7 @@ jobs:
       BETTER_AUTH_SECRET: ci-only-secret-not-for-production-123456789
       BETTER_AUTH_URL: http://127.0.0.1:3100
       NEXT_PUBLIC_APP_URL: http://127.0.0.1:3100
+      CRON_SECRET: ci-only-cron-secret-123456789
 
     steps:
       - uses: actions/checkout@v4

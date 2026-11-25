@@ -1,5 +1,13 @@
 import { expect, type APIRequestContext } from "@playwright/test";
 
+export const TINY_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+  "base64",
+);
+
+export const E2E_CRON_SECRET =
+  process.env.CRON_SECRET ?? "e2e-only-cron-secret-please-change-me";
+
 export async function createNote(
   request: APIRequestContext,
   title: string,
@@ -18,4 +26,19 @@ export async function createNote(
     tags: string[];
     pinned: boolean;
   };
+}
+
+export async function uploadImage(request: APIRequestContext) {
+  const response = await request.post("/api/images", {
+    multipart: {
+      file: {
+        name: "pixel.png",
+        mimeType: "image/png",
+        buffer: TINY_PNG,
+      },
+    },
+  });
+
+  expect(response.status(), await response.text()).toBe(201);
+  return (await response.json()) as { id: string; name: string };
 }

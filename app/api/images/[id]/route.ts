@@ -42,7 +42,7 @@ export async function GET(request: Request, { params }: RouteContext) {
 
   if (share) {
     const note = await prisma.note.findFirst({
-      where: { id: share.noteId, userId: share.userId },
+      where: { id: share.noteId, userId: share.userId, deletedAt: null },
       select: { content: true },
     });
 

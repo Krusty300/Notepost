@@ -3,15 +3,17 @@ import { createHash } from "node:crypto";
 import { Prisma } from "@/generated/prisma/client";
 import {
   NOTE_PAGE_SIZE,
+  TRASH_PAGE_SIZE,
   type Note,
   type NoteSort,
   type NotesPageResponse,
 } from "@/lib/notes-shared";
 import { prisma } from "@/lib/prisma";
 
-export type NoteRow = Omit<Note, "createdAt" | "updatedAt"> & {
+export type NoteRow = Omit<Note, "createdAt" | "updatedAt" | "deletedAt"> & {
   createdAt: Date | string;
   updatedAt: Date | string;
+  deletedAt?: Date | string | null;
 };
 
 type CursorPayload = {
@@ -77,10 +79,15 @@ function filterSignature(query: string, tags: string[], pinnedOnly: boolean) {
 }
 
 export function serializeNote(note: NoteRow): Note {
+  const { deletedAt, ...rest } = note;
+
   return {
-    ...note,
+    ...rest,
     createdAt: toDateString(note.createdAt),
     updatedAt: toDateString(note.updatedAt),
+    ...(deletedAt !== undefined
+      ? { deletedAt: deletedAt ? toDateString(deletedAt) : null }
+      : {}),
   };
 }
 
@@ -193,10 +200,25 @@ export async function getNoteTags(userId: string): Promise<string[]> {
     FROM "note"
     CROSS JOIN LATERAL unnest("note"."tags") AS "t"("tag")
     WHERE "note"."userId" = ${userId}
+      AND "note"."deletedAt" IS NULL
     ORDER BY "t"."tag" ASC
   `);
 
   return rows.map((row) => row.tag).filter(Boolean);
+}
+
+export async function getTrashedNotes(
+  userId: string,
+  limit = TRASH_PAGE_SIZE,
+): Promise<Note[]> {
+  const pageSize = Math.min(Math.max(Math.trunc(limit), 1), TRASH_PAGE_SIZE);
+  const rows = await prisma.note.findMany({
+    where: { userId, deletedAt: { not: null } },
+    orderBy: { deletedAt: "desc" },
+    take: pageSize,
+  });
+
+  return rows.map(serializeNote);
 }
 
 export async function getNotesPage({
@@ -217,7 +239,7 @@ export async function getNotesPage({
   const filters = filterSignature(query, tagFilters, pinnedOnly);
   const decodedCursor = cursor ? readCursor(cursor, sort, filters) : null;
 
-  let where = Prisma.sql`"userId" = ${userId}`;
+  let where = Prisma.sql`"userId" = ${userId} AND "deletedAt" IS NULL`;
 
   if (query) {
     const pattern = `%${escapeLike(query)}%`;

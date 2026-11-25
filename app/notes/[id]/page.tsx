@@ -27,7 +27,7 @@ export default async function NotePage({ params }: NotePageProps) {
 
   const { id } = await params;
   const note = await prisma.note.findFirst({
-    where: { id, userId: user.id },
+    where: { id, userId: user.id, deletedAt: null },
   });
 
   if (!note) {

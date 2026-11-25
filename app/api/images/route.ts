@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { serializeImageMeta } from "@/lib/image-store";
+import { getOrphanImages, serializeImageMeta } from "@/lib/image-store";
 import {
   ALLOWED_IMAGE_TYPES,
   MAX_IMAGE_BYTES,
@@ -16,13 +16,21 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const images = await prisma.noteImage.findMany({
-    where: { userId: user.id },
-    orderBy: { createdAt: "desc" },
-  });
+  const [images, orphans] = await Promise.all([
+    prisma.noteImage.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: "desc" },
+    }),
+    getOrphanImages(user.id),
+  ]);
 
   return NextResponse.json(
-    { images: images.map(serializeImageMeta) },
+    {
+      images: images.map(serializeImageMeta),
+      orphanCount: orphans.length,
+      orphanBytes: orphans.reduce((sum, image) => sum + image.size, 0),
+      orphanIds: orphans.map((image) => image.id),
+    },
     { headers: { "Cache-Control": "no-store" } },
   );
 }

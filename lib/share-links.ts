@@ -52,7 +52,7 @@ export async function getNoteForShareToken(noteId: string, token: string) {
   if (!share || share.noteId !== noteId) return null;
 
   return prisma.note.findFirst({
-    where: { id: share.noteId, userId: share.userId },
+    where: { id: share.noteId, userId: share.userId, deletedAt: null },
   });
 }
 
@@ -61,7 +61,7 @@ export async function canAccessSharedImage(imageId: string, token: string) {
   if (!share) return false;
 
   const note = await prisma.note.findFirst({
-    where: { id: share.noteId, userId: share.userId },
+    where: { id: share.noteId, userId: share.userId, deletedAt: null },
     select: { content: true },
   });
 

@@ -1,6 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { createNote } from "./helpers";
+
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
 async function expectNoViolations(page: Page, label: string) {
@@ -33,5 +35,22 @@ test.describe("authenticated pages", () => {
   test("/settings has no WCAG A/AA violations", async ({ page }) => {
     await page.goto("/settings");
     await expectNoViolations(page, "/settings");
+  });
+
+  test("/notes/trash has no WCAG A/AA violations", async ({ page }) => {
+    await page.goto("/notes/trash");
+    await expectNoViolations(page, "/notes/trash");
+  });
+
+  test("the note history dialog has no WCAG A/AA violations", async ({ page }) => {
+    const note = await createNote(page.request, `A11y history ${Date.now()}`);
+    await page.goto(`/notes/${note.id}`);
+    await page
+      .getByRole("button", { name: `Version history for ${note.title}` })
+      .click();
+    await expect(
+      page.getByRole("dialog", { name: "Version history" }),
+    ).toBeVisible();
+    await expectNoViolations(page, "note history dialog");
   });
 });

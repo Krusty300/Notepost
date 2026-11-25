@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { pruneUnusedImages } from "@/lib/image-store";
+
 import { getCurrentUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { createRevision, hasMeaningfulUpdate } from "@/lib/revisions";
 import { noteUpdateSchema } from "@/lib/validations";
 
 type RouteContext = {
@@ -17,7 +18,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
 
   const { id } = await params;
   const note = await prisma.note.findFirst({
-    where: { id, userId: user.id },
+    where: { id, userId: user.id, deletedAt: null },
   });
 
   if (!note) {
@@ -36,7 +37,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
 
   const { id } = await params;
   const existing = await prisma.note.findFirst({
-    where: { id, userId: user.id },
+    where: { id, userId: user.id, deletedAt: null },
   });
 
   if (!existing) {
@@ -53,15 +54,18 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     );
   }
 
-  const note = await prisma.note.update({
-    where: { id },
-    data: parsed.data,
-  });
+  const note = await prisma.$transaction(async (tx) => {
+    const updated = await tx.note.update({
+      where: { id },
+      data: parsed.data,
+    });
 
-  // Editing note content can orphan an upload; remove it when unreferenced.
-  if ("content" in parsed.data) {
-    await pruneUnusedImages(user.id);
-  }
+    if (hasMeaningfulUpdate(existing, parsed.data)) {
+      await createRevision(tx, existing);
+    }
+
+    return updated;
+  });
 
   return NextResponse.json(note);
 }
@@ -74,15 +78,15 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
   }
 
   const { id } = await params;
-  const deleted = await prisma.note.deleteMany({
-    where: { id, userId: user.id },
+  const deletedAt = new Date();
+  const updated = await prisma.note.updateMany({
+    where: { id, userId: user.id, deletedAt: null },
+    data: { deletedAt },
   });
 
-  if (deleted.count === 0) {
+  if (updated.count === 0) {
     return NextResponse.json({ error: "Note not found" }, { status: 404 });
   }
 
-  await pruneUnusedImages(user.id);
-
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, deletedAt: deletedAt.toISOString() });
 }

@@ -17,6 +17,7 @@ const isDateString = (value: string) => !Number.isNaN(Date.parse(value));
 export const importedNoteSchema = noteSchema.extend({
   createdAt: z.string().refine(isDateString).optional(),
   updatedAt: z.string().refine(isDateString).optional(),
+  deletedAt: z.string().refine(isDateString).nullable().optional(),
 });
 
 export const backupImageSchema = z.object({
@@ -142,6 +143,13 @@ export function parseMarkdownNote(fileName: string, text: string): ImportedNote 
     isDateString(frontmatter.updatedAt)
       ? frontmatter.updatedAt
       : undefined;
+  const deletedAt =
+    typeof frontmatter.deletedAt === "string" &&
+    isDateString(frontmatter.deletedAt)
+      ? frontmatter.deletedAt
+      : frontmatter.deletedAt === null || frontmatter.deletedAt === "null"
+        ? null
+        : undefined;
 
   return {
     title: title.slice(0, 200),
@@ -150,6 +158,7 @@ export function parseMarkdownNote(fileName: string, text: string): ImportedNote 
     pinned: frontmatter.pinned === true || frontmatter.pinned === "true",
     ...(createdAt ? { createdAt } : {}),
     ...(updatedAt ? { updatedAt } : {}),
+    ...(deletedAt !== undefined ? { deletedAt } : {}),
   };
 }
 
@@ -163,6 +172,7 @@ export function noteToMarkdown(note: ImportedNote): string {
 
   if (note.createdAt) lines.push(`createdAt: ${JSON.stringify(note.createdAt)}`);
   if (note.updatedAt) lines.push(`updatedAt: ${JSON.stringify(note.updatedAt)}`);
+  if (note.deletedAt) lines.push(`deletedAt: ${JSON.stringify(note.deletedAt)}`);
 
   lines.push("---", "", note.content.trimEnd(), "");
   return lines.join("\n");

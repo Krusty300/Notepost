@@ -12,5 +12,7 @@ export const serverEnv = z
       .min(32, "BETTER_AUTH_SECRET must be at least 32 characters"),
     BETTER_AUTH_URL: z.url(),
     NEXT_PUBLIC_APP_URL: z.url(),
+    // Optional: enables the authenticated cron endpoint for scheduled backups.
+    CRON_SECRET: z.string().min(16).optional(),
   })
   .parse(process.env);

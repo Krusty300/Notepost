@@ -52,7 +52,7 @@ export function ShortcutsHelp() {
 
       if (
         document.querySelector(
-          "[data-note-preview], [data-note-card-actions], [data-shortcuts-dialog], [data-note-editor][data-state='open']",
+          "[data-note-preview], [data-note-card-actions], [data-shortcuts-dialog], [data-note-history-dialog], [data-note-editor][data-state='open']",
         )
       ) {
         return;

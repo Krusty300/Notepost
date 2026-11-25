@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 
 import { MarkdownPreview } from "@/components/markdown-preview";
+import { NoteHistory } from "@/components/note-history";
 import { ShareNote } from "@/components/share-note";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -132,7 +133,7 @@ export function NoteDetail({
   async function deleteNote() {
     if (
       !window.confirm(
-        `Permanently delete “${current.title || "Untitled note"}”?`,
+        `Move “${current.title || "Untitled note"}” to trash? You can restore it later.`,
       )
     ) {
       return;
@@ -146,12 +147,14 @@ export function NoteDetail({
         method: "DELETE",
       });
 
-      if (!response.ok) throw new Error("Could not delete the note.");
+      if (!response.ok) throw new Error("Could not move the note to trash.");
 
       router.push("/notes");
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not delete the note.");
+      setError(
+        err instanceof Error ? err.message : "Could not move the note to trash.",
+      );
       setBusy(false);
     }
   }
@@ -222,6 +225,15 @@ export function NoteDetail({
                 Preview
               </Link>
             </Button>
+            <NoteHistory
+              noteId={current.id}
+              noteTitle={current.title}
+              onRestored={(restored) => {
+                setCurrent(restored);
+                setError(null);
+                router.refresh();
+              }}
+            />
             <ShareNote
               noteId={current.id}
               noteTitle={current.title}
@@ -259,7 +271,7 @@ export function NoteDetail({
               className="text-destructive hover:bg-destructive/10 hover:text-destructive"
             >
               <Trash2Icon aria-hidden />
-              Delete
+              Move to trash
             </Button>
           </div>
         </header>

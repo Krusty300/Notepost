@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertCircleIcon,
   ArrowLeftIcon,
+  DatabaseIcon,
+  DownloadIcon,
   FileJsonIcon,
   FileTextIcon,
   ImagesIcon,
@@ -37,6 +39,11 @@ import {
   useSession,
 } from "@/lib/auth-client";
 import {
+  IMPORT_CONFLICT_STRATEGIES,
+  type ImportConflictStrategy,
+  type ImportPreviewResponse,
+} from "@/lib/import-conflicts";
+import {
   backupImageFileName,
   base64ToBytes,
   formatBytes,
@@ -54,6 +61,11 @@ import {
   type ImportedNote,
   type NotesBackup,
 } from "@/lib/notes-files";
+import {
+  BACKUP_LIMIT,
+  SCHEDULED_BACKUP_LIMIT,
+  type BackupMeta,
+} from "@/lib/notes-shared";
 import { cn } from "@/lib/utils";
 
 type Status = { type: "success" | "error"; text: string };
@@ -110,6 +122,113 @@ function validNewPassword(value: string) {
   );
 }
 
+const CONFLICT_STRATEGY_LABELS: Record<
+  ImportConflictStrategy,
+  { label: string; help: string }
+> = {
+  skip: { label: "Skip conflicts", help: "Keep the notes you already have." },
+  update: {
+    label: "Update conflicts",
+    help: "Overwrite matching notes with the imported version.",
+  },
+  rename: {
+    label: "Import as copies",
+    help: "Keep both notes by renaming the imported one.",
+  },
+};
+
+type ParsedImport = {
+  notes: ImportedNote[];
+  images: NotesBackupImage[];
+  warnings: string[];
+};
+
+async function readImportFiles(files: File[]): Promise<ParsedImport> {
+  const notes: ImportedNote[] = [];
+  const images = new Map<string, NotesBackupImage>();
+  const warnings: string[] = [];
+
+  for (const file of files) {
+    try {
+      if (/\.zip$/i.test(file.name)) {
+        const entries = unzipSync(new Uint8Array(await file.arrayBuffer()));
+        const backupName = Object.keys(entries).find((name) =>
+          name.toLowerCase().endsWith("notes-backup.json"),
+        );
+
+        if (backupName) {
+          const backup = parseNotesBackup(strFromU8(entries[backupName]));
+          notes.push(...backup.notes);
+
+          for (const image of backup.images ?? []) {
+            images.set(image.id, image);
+          }
+        } else {
+          const markdownNames = Object.keys(entries).filter((name) =>
+            /\.(md|markdown)$/i.test(name),
+          );
+
+          if (markdownNames.length === 0) {
+            throw new Error("no notes were found in this archive");
+          }
+
+          for (const name of markdownNames) {
+            notes.push(
+              parseMarkdownNote(
+                name.split("/").pop() ?? name,
+                strFromU8(entries[name]),
+              ),
+            );
+          }
+
+          warnings.push(
+            `${file.name}: no notes-backup.json was found, so archived images were skipped.`,
+          );
+        }
+
+        continue;
+      }
+
+      const text = await file.text();
+      const looksLikeJson =
+        /\.json$/i.test(file.name) ||
+        text.trimStart().startsWith("{") ||
+        text.trimStart().startsWith("[");
+
+      if (looksLikeJson) {
+        const backup = parseNotesBackup(text);
+        notes.push(...backup.notes);
+
+        for (const image of backup.images ?? []) {
+          images.set(image.id, image);
+        }
+      } else {
+        notes.push(parseMarkdownNote(file.name, text));
+      }
+    } catch (error) {
+      warnings.push(
+        `${file.name}: ${error instanceof Error ? error.message : "could not read file"}`,
+      );
+    }
+  }
+
+  if (notes.length === 0) {
+    throw new Error(
+      warnings.join(" ") || "No notes were found in the selected files.",
+    );
+  }
+
+  if (notes.length > MAX_IMPORT_NOTES) {
+    throw new Error(`You can import at most ${MAX_IMPORT_NOTES} notes at once.`);
+  }
+
+  if (images.size > MAX_IMPORT_IMAGES) {
+    throw new Error(`You can import at most ${MAX_IMPORT_IMAGES} images at once.`);
+  }
+
+  return { notes, images: Array.from(images.values()), warnings };
+}
+
 export function SettingsApp({ user }: SettingsAppProps) {
   const router = useRouter();
   const { refetch } = useSession();
@@ -127,6 +246,11 @@ export function SettingsApp({ user }: SettingsAppProps) {
 
   const [importMode, setImportMode] = useState<"merge" | "replace">("merge");
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [conflictStrategy, setConflictStrategy] =
+    useState<ImportConflictStrategy>("skip");
+  const [pendingImport, setPendingImport] = useState<ParsedImport | null>(null);
+  const [importPreview, setImportPreview] =
+    useState<ImportPreviewResponse | null>(null);
   const [dataStatus, setDataStatus] = useState<Status | null>(null);
   const [dataWarnings, setDataWarnings] = useState<string[]>([]);
   const [dataBusy, setDataBusy] = useState<string | null>(null);
@@ -135,10 +259,21 @@ export function SettingsApp({ user }: SettingsAppProps) {
   const [imagesLoaded, setImagesLoaded] = useState(false);
   const [imageBusyId, setImageBusyId] = useState<string | null>(null);
   const [imageStatus, setImageStatus] = useState<Status | null>(null);
+  const [orphanCount, setOrphanCount] = useState(0);
+  const [orphanBytes, setOrphanBytes] = useState(0);
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+
+  const [backups, setBackups] = useState<BackupMeta[]>([]);
+  const [backupsLoaded, setBackupsLoaded] = useState(false);
+  const [cronConfigured, setCronConfigured] = useState(false);
+  const [backupBusy, setBackupBusy] = useState<string | null>(null);
+  const [backupStatus, setBackupStatus] = useState<Status | null>(null);
 
   const [deletePassword, setDeletePassword] = useState("");
   const [deleteStatus, setDeleteStatus] = useState<Status | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+
+  const currentOutcome = importPreview?.outcomes[conflictStrategy];
 
   useEffect(() => {
     let active = true;
@@ -146,10 +281,17 @@ export function SettingsApp({ user }: SettingsAppProps) {
     fetch("/api/images")
       .then((response) => {
         if (!response.ok) throw new Error("Could not load your images.");
-        return response.json() as Promise<{ images: NoteImageMeta[] }>;
+        return response.json() as Promise<{
+          images: NoteImageMeta[];
+          orphanCount?: number;
+          orphanBytes?: number;
+        }>;
       })
       .then((data) => {
-        if (active) setImages(data.images);
+        if (!active) return;
+        setImages(data.images);
+        setOrphanCount(data.orphanCount ?? 0);
+        setOrphanBytes(data.orphanBytes ?? 0);
       })
       .catch((error: unknown) => {
         if (!active) return;
@@ -162,6 +304,52 @@ export function SettingsApp({ user }: SettingsAppProps) {
       })
       .finally(() => {
         if (active) setImagesLoaded(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const loadBackups = useCallback(async () => {
+    const response = await fetch("/api/backups");
+
+    if (!response.ok) throw new Error("Could not load your backups.");
+
+    const data = (await response.json()) as {
+      backups: BackupMeta[];
+      cronConfigured: boolean;
+    };
+    setBackups(data.backups);
+    setCronConfigured(data.cronConfigured);
+    setBackupsLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    fetch("/api/backups")
+      .then((response) => {
+        if (!response.ok) throw new Error("Could not load your backups.");
+        return response.json() as Promise<{
+          backups: BackupMeta[];
+          cronConfigured: boolean;
+        }>;
+      })
+      .then((data) => {
+        if (!active) return;
+        setBackups(data.backups);
+        setCronConfigured(data.cronConfigured);
+        setBackupsLoaded(true);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setBackupsLoaded(true);
+        setBackupStatus({
+          type: "error",
+          text:
+            error instanceof Error ? error.message : "Could not load your backups.",
+        });
       });
 
     return () => {
@@ -189,6 +377,136 @@ export function SettingsApp({ user }: SettingsAppProps) {
       });
     } finally {
       setImageBusyId(null);
+    }
+  }
+
+  async function handleCleanupOrphans() {
+    if (cleanupBusy || imageBusyId !== null || orphanCount === 0) return;
+
+    setCleanupBusy(true);
+    setImageStatus(null);
+
+    try {
+      const response = await fetch("/api/images/orphans", { method: "POST" });
+      const result = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        deleted?: number;
+        bytes?: number;
+      };
+
+      if (!response.ok) {
+        throw new Error(result.error ?? "Could not clean up unused images.");
+      }
+
+      setOrphanCount(0);
+      setOrphanBytes(0);
+      setImageStatus({
+        type: "success",
+        text: `Removed ${result.deleted ?? 0} unused image${result.deleted === 1 ? "" : "s"} (${formatBytes(result.bytes ?? 0)}).`,
+      });
+    } catch (error) {
+      setImageStatus({
+        type: "error",
+        text:
+          error instanceof Error ? error.message : "Could not clean up unused images.",
+      });
+    } finally {
+      setCleanupBusy(false);
+    }
+  }
+
+  async function handleCreateBackup() {
+    setBackupBusy("create");
+    setBackupStatus(null);
+
+    try {
+      const response = await fetch("/api/backups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: "Manual backup" }),
+      });
+      const result = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        backup?: BackupMeta;
+      };
+
+      if (!response.ok) {
+        throw new Error(result.error ?? "Could not create a backup.");
+      }
+
+      await loadBackups();
+      setBackupStatus({ type: "success", text: "Backup saved to your account." });
+    } catch (error) {
+      setBackupStatus({
+        type: "error",
+        text: error instanceof Error ? error.message : "Could not create a backup.",
+      });
+    } finally {
+      setBackupBusy(null);
+    }
+  }
+
+  async function handleDownloadBackup(backup: BackupMeta) {
+    if (backupBusy !== null) return;
+
+    setBackupBusy(backup.id);
+    setBackupStatus(null);
+
+    try {
+      const response = await fetch(`/api/backups/${backup.id}`);
+
+      if (!response.ok) {
+        const result = (await response.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new Error(result.error ?? "Could not download that backup.");
+      }
+
+      downloadBlob(
+        await response.blob(),
+        `notes-backup-${backup.createdAt.slice(0, 10)}.json`,
+      );
+      setBackupStatus({ type: "success", text: "Backup downloaded." });
+    } catch (error) {
+      setBackupStatus({
+        type: "error",
+        text: error instanceof Error ? error.message : "Could not download that backup.",
+      });
+    } finally {
+      setBackupBusy(null);
+    }
+  }
+
+  async function handleDeleteBackup(backup: BackupMeta) {
+    if (backupBusy !== null) return;
+    if (!window.confirm("Delete this saved backup? This cannot be undone.")) {
+      return;
+    }
+
+    setBackupBusy(backup.id);
+    setBackupStatus(null);
+
+    try {
+      const response = await fetch(`/api/backups/${backup.id}`, {
+        method: "DELETE",
+      });
+
+      if (!response.ok) {
+        const result = (await response.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new Error(result.error ?? "Could not delete that backup.");
+      }
+
+      await loadBackups();
+      setBackupStatus({ type: "success", text: "Backup deleted." });
+    } catch (error) {
+      setBackupStatus({
+        type: "error",
+        text: error instanceof Error ? error.message : "Could not delete that backup.",
+      });
+    } finally {
+      setBackupBusy(null);
     }
   }
 
@@ -374,7 +692,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
     }
   }
 
-  async function handleImport() {
+  async function handlePreviewImport() {
     if (selectedFiles.length === 0) return;
 
     if (
@@ -386,124 +704,108 @@ export function SettingsApp({ user }: SettingsAppProps) {
       return;
     }
 
-    setDataBusy("import");
+    setDataBusy("preview");
     setDataStatus(null);
     setDataWarnings([]);
-
-    const notes: ImportedNote[] = [];
-    const images = new Map<string, NotesBackupImage>();
-    const warnings: string[] = [];
+    setPendingImport(null);
+    setImportPreview(null);
 
     try {
-      for (const file of selectedFiles) {
-        try {
-          if (/\.zip$/i.test(file.name)) {
-            const entries = unzipSync(new Uint8Array(await file.arrayBuffer()));
-            const backupName = Object.keys(entries).find((name) =>
-              name.toLowerCase().endsWith("notes-backup.json"),
-            );
+      const parsed = await readImportFiles(selectedFiles);
+      const response = await fetch("/api/notes/import/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: importMode,
+          conflictStrategy,
+          notes: parsed.notes,
+          images: parsed.images,
+        }),
+      });
+      const result = (await response.json().catch(() => ({}))) as {
+        error?: string;
+      } & Partial<ImportPreviewResponse>;
 
-            if (backupName) {
-              const backup = parseNotesBackup(strFromU8(entries[backupName]));
-              notes.push(...backup.notes);
-
-              for (const image of backup.images ?? []) {
-                images.set(image.id, image);
-              }
-            } else {
-              const markdownNames = Object.keys(entries).filter((name) =>
-                /\.(md|markdown)$/i.test(name),
-              );
-
-              if (markdownNames.length === 0) {
-                throw new Error("no notes were found in this archive");
-              }
-
-              for (const name of markdownNames) {
-                notes.push(
-                  parseMarkdownNote(
-                    name.split("/").pop() ?? name,
-                    strFromU8(entries[name]),
-                  ),
-                );
-              }
-
-              warnings.push(
-                `${file.name}: no notes-backup.json was found, so archived images were skipped.`,
-              );
-            }
-
-            continue;
-          }
-
-          const text = await file.text();
-          const looksLikeJson =
-            /\.json$/i.test(file.name) ||
-            text.trimStart().startsWith("{") ||
-            text.trimStart().startsWith("[");
-
-          if (looksLikeJson) {
-            const backup = parseNotesBackup(text);
-            notes.push(...backup.notes);
-
-            for (const image of backup.images ?? []) {
-              images.set(image.id, image);
-            }
-          } else {
-            notes.push(parseMarkdownNote(file.name, text));
-          }
-        } catch (error) {
-          warnings.push(
-            `${file.name}: ${error instanceof Error ? error.message : "could not read file"}`,
-          );
-        }
+      if (!response.ok) {
+        throw new Error(result.error ?? "Could not preview this import.");
+      }
+      if (!result.total || !result.outcomes) {
+        throw new Error("The import preview was incomplete.");
       }
 
-      if (notes.length === 0) {
-        throw new Error(
-          warnings.join(" ") || "No notes were found in the selected files.",
-        );
-      }
+      const preview = result as ImportPreviewResponse;
+      setPendingImport(parsed);
+      setImportPreview(preview);
+      setDataWarnings(parsed.warnings);
+      setDataStatus({
+        type: "success",
+        text: `Preview ready: ${preview.total} note${preview.total === 1 ? "" : "s"}, ${preview.imageCount} image${preview.imageCount === 1 ? "" : "s"}, and ${preview.conflicts.length} conflict${preview.conflicts.length === 1 ? "" : "s"}. Review before importing.`,
+      });
+    } catch (error) {
+      setDataStatus({
+        type: "error",
+        text:
+          error instanceof Error ? error.message : "Could not preview this import.",
+      });
+    } finally {
+      setDataBusy(null);
+    }
+  }
 
-      if (notes.length > MAX_IMPORT_NOTES) {
-        throw new Error(
-          `You can import at most ${MAX_IMPORT_NOTES} notes at once.`,
-        );
-      }
+  function handleCancelImport() {
+    setPendingImport(null);
+    setImportPreview(null);
+    setDataStatus(null);
+    setDataWarnings([]);
+  }
 
-      if (images.size > MAX_IMPORT_IMAGES) {
-        throw new Error(
-          `You can import at most ${MAX_IMPORT_IMAGES} images at once.`,
-        );
-      }
+  async function handleConfirmImport() {
+    if (!pendingImport) return;
 
+    setDataBusy("import");
+    setDataStatus(null);
+
+    try {
       const response = await fetch("/api/notes/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: importMode,
-          notes,
-          images: Array.from(images.values()),
+          conflictStrategy,
+          notes: pendingImport.notes,
+          images: pendingImport.images,
         }),
       });
       const result = (await response.json().catch(() => ({}))) as {
         error?: string;
         imported?: number;
         importedImages?: number;
+        created?: number;
+        updated?: number;
+        skipped?: number;
+        renamed?: number;
       };
 
       if (!response.ok) {
         throw new Error(result.error ?? "Could not import your notes.");
       }
 
-      const importedNotes = result.imported ?? notes.length;
-      const importedImages = result.importedImages ?? images.size;
+      const imported = result.imported ?? pendingImport.notes.length;
+      const importedImages = result.importedImages ?? pendingImport.images.length;
+      const details = [
+        `${result.created ?? imported} created`,
+        `${result.updated ?? 0} updated`,
+        `${result.skipped ?? 0} skipped`,
+        `${result.renamed ?? 0} renamed`,
+      ].join(", ");
 
       setDataStatus({
         type: "success",
-        text: `Imported ${importedNotes} note${importedNotes === 1 ? "" : "s"} and ${importedImages} image${importedImages === 1 ? "" : "s"}.`,
+        text: `Imported ${imported} note${imported === 1 ? "" : "s"} and ${importedImages} image${importedImages === 1 ? "" : "s"} (${details}).`,
       });
-      setDataWarnings(warnings);
+      setDataWarnings(pendingImport.warnings);
+      setPendingImport(null);
+      setImportPreview(null);
       setSelectedFiles([]);
       if (fileInputRef.current) fileInputRef.current.value = "";
     } catch (error) {
@@ -511,7 +813,6 @@ export function SettingsApp({ user }: SettingsAppProps) {
         type: "error",
         text: error instanceof Error ? error.message : "Import failed.",
       });
-      setDataWarnings(warnings);
     } finally {
       setDataBusy(null);
     }
@@ -736,6 +1037,30 @@ export function SettingsApp({ user }: SettingsAppProps) {
                 ))}
               </div>
             )}
+            <div className="rounded-lg border border-dashed p-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-medium">Unused images</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {orphanCount} image{orphanCount === 1 ? "" : "s"} ·{" "}
+                    {formatBytes(orphanBytes)} · images in active notes, trash,
+                    or version history are kept.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleCleanupOrphans()}
+                  disabled={orphanCount === 0 || cleanupBusy || imageBusyId !== null}
+                >
+                  {cleanupBusy && (
+                    <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
+                  )}
+                  Clean up
+                </Button>
+              </div>
+            </div>
             <StatusMessage status={imageStatus} />
           </CardContent>
         </Card>
@@ -813,33 +1138,151 @@ export function SettingsApp({ user }: SettingsAppProps) {
                   onChange={(event) =>
                     setSelectedFiles(Array.from(event.target.files ?? []))
                   }
+                  disabled={dataBusy !== null || pendingImport !== null}
                   aria-describedby="import-files-help"
                 />
                 <p id="import-files-help" className="text-[11px] text-muted-foreground">
-                  JSON and ZIP backups restore uploaded images. Markdown frontmatter can set title, tags, pinned, createdAt, and updatedAt. Up to {MAX_IMPORT_NOTES} notes and {MAX_IMPORT_IMAGES} images per import.
+                  JSON and ZIP backups restore uploaded images. Markdown frontmatter can set title, tags, pinned, createdAt, updatedAt, and deletedAt. Up to {MAX_IMPORT_NOTES} notes and {MAX_IMPORT_IMAGES} images per import.
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
-                <Button
-                  type="button"
-                  onClick={() => void handleImport()}
-                  disabled={dataBusy !== null || selectedFiles.length === 0}
-                >
-                  {dataBusy === "import" ? (
-                    <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
-                  ) : (
-                    <UploadIcon aria-hidden />
-                  )}
-                  Import {selectedFiles.length > 0 ? selectedFiles.length : ""} file
-                  {selectedFiles.length === 1 ? "" : "s"}
-                </Button>
+                {pendingImport ? (
+                  <>
+                    <Button
+                      type="button"
+                      onClick={() => void handleConfirmImport()}
+                      disabled={dataBusy !== null}
+                    >
+                      {dataBusy === "import" ? (
+                        <LoaderCircleIcon
+                          className="size-4 animate-spin"
+                          aria-hidden
+                        />
+                      ) : (
+                        <UploadIcon aria-hidden />
+                      )}
+                      Confirm import
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={handleCancelImport}
+                      disabled={dataBusy !== null}
+                    >
+                      Cancel
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    type="button"
+                    onClick={() => void handlePreviewImport()}
+                    disabled={dataBusy !== null || selectedFiles.length === 0}
+                  >
+                    {dataBusy === "preview" ? (
+                      <LoaderCircleIcon
+                        className="size-4 animate-spin"
+                        aria-hidden
+                      />
+                    ) : (
+                      <UploadIcon aria-hidden />
+                    )}
+                    Preview {selectedFiles.length > 0 ? selectedFiles.length : ""} file
+                    {selectedFiles.length === 1 ? "" : "s"}
+                  </Button>
+                )}
                 <span className="text-xs text-muted-foreground" aria-live="polite">
                   {selectedFiles.length > 0
                     ? selectedFiles.map((file) => file.name).join(", ")
                     : "No files selected"}
                 </span>
               </div>
+
+              {pendingImport && importPreview && (
+                <div
+                  className="space-y-4 rounded-xl border bg-muted/30 p-4"
+                  aria-labelledby="import-preview-title"
+                >
+                  <div>
+                    <p id="import-preview-title" className="text-sm font-semibold">
+                      Import preview
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {importPreview.total} note
+                      {importPreview.total === 1 ? "" : "s"} · {importPreview.imageCount} image
+                      {importPreview.imageCount === 1 ? "" : "s"} · {importPreview.conflicts.length} title
+                      conflict{importPreview.conflicts.length === 1 ? "" : "s"}. Nothing changes until you confirm.
+                    </p>
+                  </div>
+
+                  <fieldset disabled={dataBusy !== null}>
+                    <legend className="text-xs font-medium">Conflict handling</legend>
+                    <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                      {IMPORT_CONFLICT_STRATEGIES.map((strategy) => (
+                        <label
+                          key={strategy}
+                          htmlFor={`conflict-${strategy}`}
+                          className={cn(
+                            "flex cursor-pointer gap-2 rounded-lg border p-3 text-xs",
+                            conflictStrategy === strategy
+                              ? "border-surface-accent bg-background"
+                              : "bg-background/40",
+                          )}
+                        >
+                          <input
+                            id={`conflict-${strategy}`}
+                            type="radio"
+                            name="conflict-strategy"
+                            value={strategy}
+                            checked={conflictStrategy === strategy}
+                            onChange={() => setConflictStrategy(strategy)}
+                            className="mt-0.5 accent-[var(--surface-accent)]"
+                          />
+                          <span>
+                            <span className="block font-medium">
+                              {CONFLICT_STRATEGY_LABELS[strategy].label}
+                            </span>
+                            <span className="mt-0.5 block text-muted-foreground">
+                              {CONFLICT_STRATEGY_LABELS[strategy].help}
+                            </span>
+                            <span className="mt-1 block text-muted-foreground">
+                              {importPreview.outcomes[strategy].createCount} created ·{" "}
+                              {importPreview.outcomes[strategy].updateCount} updated ·{" "}
+                              {importPreview.outcomes[strategy].skippedCount} skipped ·{" "}
+                              {importPreview.outcomes[strategy].renamedCount} renamed
+                            </span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+
+                  {importPreview.conflicts.length > 0 && (
+                    <div>
+                      <p className="text-xs font-medium">
+                        Matching titles ({importPreview.conflicts.length})
+                      </p>
+                      <ul className="mt-1 max-h-28 space-y-1 overflow-y-auto text-xs text-muted-foreground">
+                        {importPreview.conflicts.slice(0, 12).map((conflict, index) => (
+                          <li key={`${conflict.index}-${conflict.title}`}>
+                            {index + 1}. {conflict.title || "Untitled note"}
+                            {conflict.existingId ? "" : " (duplicate in file)"}
+                          </li>
+                        ))}
+                        {importPreview.conflicts.length > 12 && (
+                          <li>…and {importPreview.conflicts.length - 12} more</li>
+                        )}
+                      </ul>
+                    </div>
+                  )}
+
+                  {currentOutcome && (
+                    <p className="text-xs text-muted-foreground" role="status">
+                      With this choice: {currentOutcome.createCount} created, {currentOutcome.updateCount} updated, {currentOutcome.skippedCount} skipped, {currentOutcome.renamedCount} renamed.
+                    </p>
+                  )}
+                </div>
+              )}
 
               <StatusMessage status={dataStatus} />
               {dataWarnings.length > 0 && (
@@ -850,6 +1293,102 @@ export function SettingsApp({ user }: SettingsAppProps) {
                 </ul>
               )}
             </div>
+          </CardContent>
+        </Card>
+
+        <Card className="surface-shadow gap-5 lg:col-span-2">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <DatabaseIcon className="size-5 text-surface-accent" aria-hidden />
+              Backups
+            </CardTitle>
+            <CardDescription>
+              Saved snapshots include notes in trash and their images. Up to{" "}
+              {BACKUP_LIMIT} snapshots are kept per account.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
+              <div>
+                <p className="text-sm font-medium">Scheduled backups</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {cronConfigured
+                    ? `Cron is configured. The newest ${SCHEDULED_BACKUP_LIMIT} scheduled snapshots are retained.`
+                    : "Set CRON_SECRET and call /api/cron/backups on a schedule to enable automated snapshots."}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void handleCreateBackup()}
+                disabled={backupBusy !== null}
+              >
+                {backupBusy === "create" ? (
+                  <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
+                ) : (
+                  <DatabaseIcon aria-hidden />
+                )}
+                Create backup now
+              </Button>
+            </div>
+
+            {!backupsLoaded ? (
+              <p className="text-sm text-muted-foreground">Loading backups...</p>
+            ) : backups.length === 0 ? (
+              <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
+                No saved backups yet. Create one before a major import or cleanup.
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {backups.map((backup) => (
+                  <li
+                    key={backup.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-background/50 p-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium">
+                        {backup.label ||
+                          (backup.source === "scheduled"
+                            ? "Scheduled backup"
+                            : "Manual backup")}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {backup.createdAt.slice(0, 10)} · {backup.notes} note
+                        {backup.notes === 1 ? "" : "s"} · {backup.images} image
+                        {backup.images === 1 ? "" : "s"} · {formatBytes(backup.size)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void handleDownloadBackup(backup)}
+                        disabled={backupBusy !== null}
+                        aria-label={`Download backup from ${backup.createdAt.slice(0, 10)}`}
+                      >
+                        <DownloadIcon aria-hidden />
+                        Download
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => void handleDeleteBackup(backup)}
+                        disabled={backupBusy !== null}
+                        aria-label={`Delete backup from ${backup.createdAt.slice(0, 10)}`}
+                        className="size-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        <Trash2Icon className="size-4" />
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <StatusMessage status={backupStatus} />
           </CardContent>
         </Card>
 
