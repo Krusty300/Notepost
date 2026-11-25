@@ -44,6 +44,7 @@ import { NotePreview } from "@/components/note-preview";
 import { NotebookManager } from "@/components/notebook-manager";
 import { ShortcutsHelp } from "@/components/shortcuts-help";
 import { TagManager } from "@/components/tag-manager";
+import { ViewSwitcher } from "@/components/view-switcher";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -98,9 +99,16 @@ import { cn } from "@/lib/utils";
 import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 import { useVisualViewport } from "@/lib/use-visual-viewport";
+import {
+  VIEW_KIND_LABELS,
+  requestViewSwitcherSave,
+  useWorkspaceView,
+  type ViewKind,
+} from "@/lib/view-store";
 
 type NotesAppProps = {
   user: {
+    id: string;
     name?: string | null;
     email?: string | null;
   };
@@ -399,6 +407,9 @@ export function NotesApp({
     0,
     viewport.layoutHeight - (viewport.offsetTop + viewport.height),
   );
+  const workspaceView = useWorkspaceView(user.id);
+  const viewState = workspaceView.state;
+  const setWorkspaceViewKind = workspaceView.setKind;
 
   useBodyScrollLock(drawerOpen);
 
@@ -825,6 +836,11 @@ export function NotesApp({
     setActiveNotebook("");
     setPinnedOnly(false);
   }, []);
+
+  const selectWorkspaceView = useCallback(
+    (kind: ViewKind) => setWorkspaceViewKind(kind),
+    [setWorkspaceViewKind],
+  );
 
   useEffect(() => {
     const timeout = setTimeout(
@@ -2232,6 +2248,7 @@ export function NotesApp({
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
+            <ViewSwitcher userId={user.id} />
             <AppearanceControls />
             <Separator orientation="vertical" className="hidden h-5 sm:block" />
             <Button
@@ -2278,6 +2295,22 @@ export function NotesApp({
           >
             {error}
           </p>
+        )}
+
+        {viewState.kind !== "list" && (
+          <div
+            role="status"
+            data-view-placeholder=""
+            className="mb-6 rounded-xl border border-dashed bg-card/60 px-4 py-3 text-sm"
+          >
+            <p className="font-medium">
+              {VIEW_KIND_LABELS[viewState.kind]} view is selected.
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Layout rendering arrives in a later phase. Notes are still shown
+              as a list.
+            </p>
+          </div>
         )}
 
         <section className="space-y-4" aria-label="Your notes">
@@ -2682,6 +2715,7 @@ export function NotesApp({
         pinnedOnly={pinnedOnly}
         activeNotebook={activeNotebookFilter}
         canSave={drawerOpen && Boolean(form.title.trim())}
+        currentView={viewState.kind}
         onClose={() => setPaletteOpen(false)}
         onNewNote={openDrawer}
         onSaveNote={() => void persistNote()}
@@ -2689,6 +2723,8 @@ export function NotesApp({
         onManageNotebooks={openNotebookManager}
         onApplyTemplate={applyTemplate}
         onTogglePinnedFilter={() => setPinnedOnly((current) => !current)}
+        onSelectView={selectWorkspaceView}
+        onSaveView={requestViewSwitcherSave}
         onClearFilters={clearFilters}
         onFilterTag={(tag) => {
           clearFilters();

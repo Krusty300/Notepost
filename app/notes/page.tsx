@@ -29,6 +29,7 @@ export default async function NotesPage() {
   return (
     <NotesApp
       user={{
+        id: user.id,
         name: user.name,
         email: user.email,
       }}

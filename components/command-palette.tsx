@@ -23,6 +23,11 @@ import {
 import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 import { useVisualViewport } from "@/lib/use-visual-viewport";
+import {
+  VIEW_KINDS,
+  VIEW_KIND_LABELS,
+  type ViewKind,
+} from "@/lib/view-store";
 
 type CommandPaletteProps = {
   open: boolean;
@@ -32,6 +37,7 @@ type CommandPaletteProps = {
   pinnedOnly: boolean;
   activeNotebook: string;
   canSave: boolean;
+  currentView: ViewKind;
   onClose: () => void;
   onNewNote: () => void;
   onSaveNote: () => void;
@@ -39,6 +45,8 @@ type CommandPaletteProps = {
   onManageNotebooks: () => void;
   onApplyTemplate: (templateId: string) => void;
   onTogglePinnedFilter: () => void;
+  onSelectView: (kind: ViewKind) => void;
+  onSaveView: () => void;
   onClearFilters: () => void;
   onFilterTag: (tag: string) => void;
   onFilterNotebook: (notebookId: string) => void;
@@ -62,6 +70,7 @@ export function CommandPalette({
   pinnedOnly,
   activeNotebook,
   canSave,
+  currentView,
   onClose,
   onNewNote,
   onSaveNote,
@@ -69,6 +78,8 @@ export function CommandPalette({
   onManageNotebooks,
   onApplyTemplate,
   onTogglePinnedFilter,
+  onSelectView,
+  onSaveView,
   onClearFilters,
   onFilterTag,
   onFilterNotebook,
@@ -194,6 +205,23 @@ export function CommandPalette({
         hint: "Reset search, tags, notebooks, and pinned",
         run: onClearFilters,
       },
+      ...VIEW_KINDS.map((kind) => ({
+        id: `view-${kind}`,
+        group: "Views",
+        label: `${VIEW_KIND_LABELS[kind]} view`,
+        hint:
+          currentView === kind
+            ? "Current view"
+            : `Switch to ${VIEW_KIND_LABELS[kind].toLocaleLowerCase()}`,
+        run: () => onSelectView(kind),
+      })),
+      {
+        id: "save-view",
+        group: "Views",
+        label: "Save current view",
+        hint: "Store filters and layout in this browser",
+        run: onSaveView,
+      },
       {
         id: "open-trash",
         group: "Navigate",
@@ -265,6 +293,7 @@ export function CommandPalette({
   }, [
     activeNotebook,
     canSave,
+    currentView,
     notebooks,
     onApplyTemplate,
     onClearFilters,
@@ -275,6 +304,8 @@ export function CommandPalette({
     onNavigate,
     onNewNote,
     onSaveNote,
+    onSaveView,
+    onSelectView,
     onTogglePinnedFilter,
     pinnedOnly,
     tags,

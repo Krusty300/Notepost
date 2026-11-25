@@ -13,6 +13,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { ViewSwitcher } from "@/components/view-switcher";
 import {
   formatRelativeDate,
   type Note,
@@ -20,10 +21,11 @@ import {
 import { cn } from "@/lib/utils";
 
 type TrashAppProps = {
+  userId: string;
   notes: Note[];
 };
 
-export function TrashApp({ notes: initialNotes }: TrashAppProps) {
+export function TrashApp({ userId, notes: initialNotes }: TrashAppProps) {
   const [notes, setNotes] = useState(initialNotes);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [emptying, setEmptying] = useState(false);
@@ -127,23 +129,26 @@ export function TrashApp({ notes: initialNotes }: TrashAppProps) {
               available while they are in the trash.
             </p>
           </div>
-          {notes.length > 0 && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void emptyTrash()}
-              disabled={emptying || busyId !== null}
-              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-            >
-              {emptying ? (
-                <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
-              ) : (
-                <Trash2Icon aria-hidden />
-              )}
-              Empty trash
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <ViewSwitcher userId={userId} />
+            {notes.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void emptyTrash()}
+                disabled={emptying || busyId !== null}
+                className="min-h-11 text-destructive hover:bg-destructive/10 hover:text-destructive sm:min-h-0"
+              >
+                {emptying ? (
+                  <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
+                ) : (
+                  <Trash2Icon aria-hidden />
+                )}
+                Empty trash
+              </Button>
+            )}
+          </div>
         </header>
 
         {error && (

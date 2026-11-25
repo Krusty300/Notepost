@@ -23,5 +23,5 @@ export default async function TrashPage() {
 
   const notes = await getTrashedNotes(user.id);
 
-  return <TrashApp notes={notes} />;
+  return <TrashApp userId={user.id} notes={notes} />;
 }

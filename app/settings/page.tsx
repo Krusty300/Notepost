@@ -23,6 +23,7 @@ export default async function SettingsPage() {
   return (
     <SettingsApp
       user={{
+        id: user.id,
         name: user.name,
         email: user.email,
       }}

@@ -47,6 +47,7 @@ export default async function NotePage({ params }: NotePageProps) {
 
   return (
     <NoteDetail
+      userId={user.id}
       note={serializeNote(noteRow)}
       notebookName={notebook?.name ?? null}
       shareActive={shareActive}

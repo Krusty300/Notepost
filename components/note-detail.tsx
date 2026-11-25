@@ -22,6 +22,7 @@ import {
 import { MarkdownPreview } from "@/components/markdown-preview";
 import { NoteHistory } from "@/components/note-history";
 import { ShareNote } from "@/components/share-note";
+import { ViewSwitcher } from "@/components/view-switcher";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -35,6 +36,7 @@ import { markdownFileName, noteToMarkdown } from "@/lib/notes-files";
 import { extractImageIds, imageUrl, stripImageReferences } from "@/lib/images-shared";
 
 type NoteDetailProps = {
+  userId: string;
   note: Note;
   notebookName: string | null;
   shareActive: boolean;
@@ -55,6 +57,7 @@ function downloadFile(contents: string, filename: string) {
 }
 
 export function NoteDetail({
+  userId,
   note,
   notebookName,
   shareActive,
@@ -212,6 +215,7 @@ export function NoteDetail({
             aria-label="Note actions"
             className="flex max-w-full items-center gap-2 overflow-x-auto overscroll-contain pb-1 [&>*]:shrink-0 sm:flex-wrap sm:overflow-visible sm:pb-0"
           >
+            <ViewSwitcher userId={userId} />
             <Button
               type="button"
               variant="outline"

@@ -64,6 +64,14 @@ test.describe("authenticated pages", () => {
     await expectNoViolations(page, "command palette");
   });
 
+  test("the view switcher has no WCAG A/AA violations", async ({ page }) => {
+    await page.goto("/notes");
+    await waitForNotesGrid(page);
+    await page.getByRole("button", { name: "Change view" }).click();
+    await expect(page.getByRole("dialog", { name: "Views" })).toBeVisible();
+    await expectNoViolations(page, "view switcher");
+  });
+
   test("the tag manager has no WCAG A/AA violations", async ({ page }) => {
     await createNote(page.request, `A11y tags ${Date.now()}`, "Body", [
       "a11y-tag",

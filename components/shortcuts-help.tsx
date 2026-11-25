@@ -18,6 +18,8 @@ import { useVisualViewport } from "@/lib/use-visual-viewport";
 const SHORTCUTS = [
   { keys: "Ctrl/Cmd + K", description: "Open the command palette" },
   { keys: "Ctrl/Cmd + S", description: "Save the note you are editing" },
+  { keys: "V then L/B/C/T/K/R", description: "Switch List, Board, Calendar, Table, Tasks, or Reminders" },
+  { keys: "V then S", description: "Save the current view" },
   { keys: "?", description: "Show this shortcut list" },
   { keys: "Esc", description: "Close the editor or an open popover" },
   { keys: "Tab", description: "Move through controls in an open popover" },
@@ -63,7 +65,7 @@ export function ShortcutsHelp() {
 
       if (
         document.querySelector(
-          "[data-note-preview], [data-note-card-actions], [data-shortcuts-dialog], [data-command-palette], [data-tag-manager], [data-note-history-dialog], [data-note-editor][data-state='open']",
+          "[data-note-preview], [data-note-card-actions], [data-shortcuts-dialog], [data-command-palette], [data-tag-manager], [data-note-history-dialog], [data-note-editor][data-state='open'], [data-view-switcher-panel]",
         )
       ) {
         return;

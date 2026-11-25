@@ -21,6 +21,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { AppearanceSettings } from "@/components/appearance-settings";
 import { PasswordInput } from "@/components/auth/password-input";
 import { PasswordStrength } from "@/components/auth/password-strength";
+import { ViewSwitcher } from "@/components/view-switcher";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -68,11 +69,17 @@ import {
   type BackupMeta,
 } from "@/lib/notes-shared";
 import { cn } from "@/lib/utils";
+import {
+  VIEW_KINDS,
+  VIEW_KIND_LABELS,
+  useWorkspaceView,
+} from "@/lib/view-store";
 
 type Status = { type: "success" | "error"; text: string };
 
 type SettingsAppProps = {
   user: {
+    id: string;
     name?: string | null;
     email?: string | null;
   };
@@ -278,6 +285,7 @@ async function readImportFiles(files: File[]): Promise<ParsedImport> {
 export function SettingsApp({ user }: SettingsAppProps) {
   const router = useRouter();
   const { refetch } = useSession();
+  const workspaceView = useWorkspaceView(user.id);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [name, setName] = useState(user.name ?? "");
@@ -951,9 +959,12 @@ export function SettingsApp({ user }: SettingsAppProps) {
             Manage your profile, appearance, data, and account.
           </p>
         </div>
-        <p className="min-w-0 break-all rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground">
-          {user.email ?? "Signed in"}
-        </p>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <ViewSwitcher userId={user.id} />
+          <p className="min-w-0 break-all rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground">
+            {user.email ?? "Signed in"}
+          </p>
+        </div>
       </header>
 
       <div className="grid min-w-0 gap-6 [&>*]:min-w-0 lg:grid-cols-2">
@@ -1007,6 +1018,37 @@ export function SettingsApp({ user }: SettingsAppProps) {
           </CardHeader>
           <CardContent>
             <AppearanceSettings />
+          </CardContent>
+        </Card>
+
+        <Card className="surface-shadow gap-5">
+          <CardHeader>
+            <CardTitle>Workspace view</CardTitle>
+            <CardDescription>
+              The view shown when you open your notes on this device.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            <Label htmlFor="default-view">Default view</Label>
+            <select
+              id="default-view"
+              value={workspaceView.state.defaultKind}
+              onChange={(event) =>
+                workspaceView.setDefaultView(
+                  event.target.value as (typeof workspaceView.state)["defaultKind"],
+                )
+              }
+              className="flex h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+            >
+              {VIEW_KINDS.map((kind) => (
+                <option key={kind} value={kind}>
+                  {VIEW_KIND_LABELS[kind]}
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-muted-foreground">
+              Views and saved layouts are stored in this browser.
+            </p>
           </CardContent>
         </Card>
 
