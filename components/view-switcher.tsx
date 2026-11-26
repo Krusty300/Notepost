@@ -32,6 +32,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useVisualViewport } from "@/lib/use-visual-viewport";
 import { cn } from "@/lib/utils";
+import { PRIORITIES, TASK_STATUSES } from "@/lib/note-properties";
 import {
   VIEW_GROUPINGS,
   VIEW_GROUP_LABELS,
@@ -41,7 +42,9 @@ import {
   VIEW_SORT_LABELS,
   VIEW_SWITCHER_SAVE_EVENT,
   normalizeSavedViewName,
+  readViewEventFilters,
   useWorkspaceView,
+  type ViewFilters,
   type ViewGrouping,
   type ViewKind,
   type ViewSort,
@@ -65,6 +68,19 @@ const VIEW_ICONS: Record<ViewKind, LucideIcon> = {
   table: TableIcon,
   tasks: ListTodoIcon,
   reminders: BellIcon,
+};
+
+const STATUS_LABELS: Record<(typeof TASK_STATUSES)[number], string> = {
+  todo: "To do",
+  doing: "In progress",
+  done: "Done",
+  canceled: "Canceled",
+};
+
+const PRIORITY_LABELS: Record<(typeof PRIORITIES)[number], string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
 };
 
 const OVERLAY_SELECTOR = [
@@ -129,8 +145,41 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
   const panelId = useId();
   const groupSelectId = useId();
   const sortSelectId = useId();
+  const queryInputId = useId();
+  const rangeFromId = useId();
+  const rangeToId = useId();
   const saveInputId = useId();
   const viewport = useVisualViewport();
+
+  const updateFilters = useCallback(
+    (updater: (filters: ViewFilters) => ViewFilters) => {
+      setViewState((current) => ({
+        ...current,
+        filters: updater(current.filters),
+      }));
+    },
+    [setViewState],
+  );
+
+  const toggleFilterValue = useCallback(
+    <T extends string>(key: "statuses" | "priorities", value: T) => {
+      updateFilters((filters) => {
+        const values = filters[key] as T[];
+        const next = values.includes(value)
+          ? values.filter((item) => item !== value)
+          : [...values, value];
+        return { ...filters, [key]: next } as ViewFilters;
+      });
+    },
+    [updateFilters],
+  );
+
+  const updateRange = useCallback(
+    (from: string, to: string) => {
+      updateFilters((filters) => ({ ...filters, range: { from, to } }));
+    },
+    [updateFilters],
+  );
 
   const activeSavedView = savedViews.find(
     (view) => view.id === state.savedViewId,
@@ -179,14 +228,18 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
   }, []);
 
   useEffect(() => {
-    function handleSaveRequest() {
+    function handleSaveRequest(event: Event) {
+      const filters = readViewEventFilters(event);
+      if (filters) {
+        setViewState((current) => ({ ...current, filters }));
+      }
       openSaveForm();
     }
 
     window.addEventListener(VIEW_SWITCHER_SAVE_EVENT, handleSaveRequest);
     return () =>
       window.removeEventListener(VIEW_SWITCHER_SAVE_EVENT, handleSaveRequest);
-  }, [openSaveForm]);
+  }, [openSaveForm, setViewState]);
 
   const selectView = useCallback(
     (kind: ViewKind) => {
@@ -366,7 +419,7 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
       return;
     }
 
-    const created = saveView(normalized);
+    const created = saveView(normalized, state.filters);
     if (!created) {
       setSaveError("You can save up to 50 views. Try a shorter name.");
       return;
@@ -490,6 +543,120 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
               })}
             </div>
 
+            <div className="mt-3 space-y-1 border-t pt-3">
+              <label
+                htmlFor={queryInputId}
+                className="text-[11px] font-medium text-muted-foreground"
+              >
+                Search in view
+              </label>
+              <Input
+                id={queryInputId}
+                type="search"
+                value={state.filters.query}
+                placeholder="Filter notes by title or text"
+                onChange={(event) =>
+                  updateFilters((filters) => ({
+                    ...filters,
+                    query: event.target.value,
+                  }))
+                }
+                className="h-11"
+              />
+            </div>
+
+            <fieldset className="mt-3 border-t pt-3">
+              <legend className="text-[11px] font-medium text-muted-foreground">
+                Status
+              </legend>
+              <div className="mt-1 flex flex-wrap gap-2">
+                {TASK_STATUSES.map((status) => (
+                  <label
+                    key={status}
+                    className="flex min-h-11 items-center gap-2 rounded-lg border px-2 text-xs"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={state.filters.statuses.includes(status)}
+                      onChange={() => toggleFilterValue("statuses", status)}
+                      className="size-4 accent-[var(--primary)]"
+                    />
+                    {STATUS_LABELS[status]}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+
+            <fieldset className="mt-3 border-t pt-3">
+              <legend className="text-[11px] font-medium text-muted-foreground">
+                Priority
+              </legend>
+              <div className="mt-1 flex flex-wrap gap-2">
+                {PRIORITIES.map((priority) => (
+                  <label
+                    key={priority}
+                    className="flex min-h-11 items-center gap-2 rounded-lg border px-2 text-xs"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={state.filters.priorities.includes(priority)}
+                      onChange={() => toggleFilterValue("priorities", priority)}
+                      className="size-4 accent-[var(--primary)]"
+                    />
+                    {PRIORITY_LABELS[priority]}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+
+            <div className="mt-3 border-t pt-3">
+              <p className="text-[11px] font-medium text-muted-foreground">
+                Due date range
+              </p>
+              <div className="mt-1 grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label
+                    htmlFor={rangeFromId}
+                    className="text-[11px] text-muted-foreground"
+                  >
+                    From
+                  </label>
+                  <Input
+                    id={rangeFromId}
+                    type="date"
+                    value={state.filters.range?.from ?? ""}
+                    onChange={(event) =>
+                      updateRange(
+                        event.target.value,
+                        state.filters.range?.to ?? "",
+                      )
+                    }
+                    className="h-11 px-2"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor={rangeToId}
+                    className="text-[11px] text-muted-foreground"
+                  >
+                    To
+                  </label>
+                  <Input
+                    id={rangeToId}
+                    type="date"
+                    value={state.filters.range?.to ?? ""}
+                    onChange={(event) =>
+                      updateRange(
+                        state.filters.range?.from ?? "",
+                        event.target.value,
+                      )
+                    }
+                    className="h-11 px-2"
+                  />
+                </div>
+              </div>
+            </div>
+
             <div className="mt-3 grid gap-3 border-t pt-3">
               <div className="space-y-1">
                 <label
@@ -559,8 +726,8 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
                 Include completed tasks
               </label>
               <p className="text-[11px] leading-snug text-muted-foreground">
-                Layout preferences are stored in this browser. Board, Calendar,
-                and Table layouts arrive in a later phase.
+                Tasks, filters, and saved views are live in this browser. Board,
+                Calendar, and Table layouts arrive in a later phase.
               </p>
             </div>
 

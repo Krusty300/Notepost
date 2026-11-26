@@ -21,6 +21,7 @@ import {
 
 import { MarkdownPreview } from "@/components/markdown-preview";
 import { NoteHistory } from "@/components/note-history";
+import { NotePropertiesPanel } from "@/components/note-properties-panel";
 import { ShareNote } from "@/components/share-note";
 import { ViewSwitcher } from "@/components/view-switcher";
 import { Badge } from "@/components/ui/badge";
@@ -33,6 +34,11 @@ import {
   type Note,
 } from "@/lib/notes-shared";
 import { markdownFileName, noteToMarkdown } from "@/lib/notes-files";
+import {
+  isReservedPropertyTag,
+  visibleTags,
+  writePropertyTags,
+} from "@/lib/note-properties";
 import { extractImageIds, imageUrl, stripImageReferences } from "@/lib/images-shared";
 
 type NoteDetailProps = {
@@ -66,6 +72,7 @@ export function NoteDetail({
   const router = useRouter();
   const [current, setCurrent] = useState(note);
   const [busy, setBusy] = useState(false);
+  const [propertiesBusy, setPropertiesBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [removingImageId, setRemovingImageId] = useState<string | null>(null);
@@ -100,6 +107,39 @@ export function NoteDetail({
     }
   }
 
+  async function updateProperties(nextTags: string[]) {
+    if (busy || propertiesBusy) return;
+
+    const tags = writePropertyTags(nextTags, {});
+    const unchanged =
+      tags.length === current.tags.length &&
+      tags.every((tag, index) => tag === current.tags[index]);
+    if (unchanged) return;
+
+    setPropertiesBusy(true);
+    setError(null);
+    setCurrent((value) => ({ ...value, tags }));
+
+    try {
+      const response = await fetch(`/api/notes/${current.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tags }),
+      });
+
+      if (!response.ok) throw new Error("Could not update the note properties.");
+
+      setCurrent((await response.json()) as Note);
+    } catch (err) {
+      setCurrent((value) => ({ ...value, tags: current.tags }));
+      setError(
+        err instanceof Error ? err.message : "Could not update the note properties.",
+      );
+    } finally {
+      setPropertiesBusy(false);
+    }
+  }
+
   function editNote() {
     try {
       localStorage.setItem(
@@ -107,7 +147,11 @@ export function NoteDetail({
         JSON.stringify({
           title: current.title,
           content: current.content,
-          tags: current.tags.join(", "),
+          tags: visibleTags(current.tags).join(", "),
+          propertyTags: writePropertyTags(
+            current.tags.filter(isReservedPropertyTag),
+            {},
+          ),
           notebookId: current.notebookId,
           editingId: current.id,
         }),
@@ -311,7 +355,7 @@ export function NoteDetail({
                 Pinned
               </Badge>
             )}
-            {current.tags.map((tag) => (
+            {visibleTags(current.tags).map((tag) => (
               <Badge key={tag} variant="outline" className="rounded-full">
                 #{tag}
               </Badge>
@@ -321,6 +365,13 @@ export function NoteDetail({
           <h1 className="mt-5 break-words font-sans text-3xl font-bold tracking-tight sm:text-4xl">
             {current.title}
           </h1>
+
+          <NotePropertiesPanel
+            tags={current.tags}
+            disabled={busy || propertiesBusy}
+            onChange={(next) => void updateProperties(next)}
+            className="mt-5"
+          />
 
           <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">

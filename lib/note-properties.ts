@@ -205,6 +205,14 @@ export function isTaskNote(tags: string[]) {
   return readNoteProperties(tags).kind === "task";
 }
 
+/**
+ * A task is complete when it has an explicit completion timestamp or its
+ * status is done. Canceled tasks are not treated as completed.
+ */
+export function isCompletedTask(properties: NoteProperties) {
+  return properties.completedAt !== null || properties.status === "done";
+}
+
 function propertyTag(key: PropertyKey, value: string | null) {
   if (value === null || !value) return null;
   const tag = `${key}/${value}`;
@@ -305,6 +313,20 @@ function localDateString(value: Date) {
   const month = String(value.getMonth() + 1).padStart(2, "0");
   const day = String(value.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+/** Produces the `YYYY-MM-DDTHH:mm` shape used by reserved temporal tags. */
+export function localDateTimeValue(value = new Date()) {
+  const hours = String(value.getHours()).padStart(2, "0");
+  const minutes = String(value.getMinutes()).padStart(2, "0");
+  return `${localDateString(value)}T${hours}:${minutes}`;
+}
+
+export function formatDueLabel(due: DueProperty | null) {
+  if (!due) return "";
+  const value = normalizeTemporalValue(due.value);
+  if (!value) return "";
+  return value.replace("T", " · ");
 }
 
 function dueDateValue(due: DueProperty) {

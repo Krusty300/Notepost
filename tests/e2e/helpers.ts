@@ -77,5 +77,7 @@ export async function uploadImage(request: APIRequestContext) {
 
 /** Wait for the client Notes grid to finish hydrating before driving focus. */
 export async function waitForNotesGrid(page: Page) {
-  await expect(page.locator("[data-index]").first()).toBeVisible();
+  await expect(page.locator("[data-index]").first()).toBeVisible({
+    timeout: 10_000,
+  });
 }

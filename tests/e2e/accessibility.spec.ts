@@ -93,4 +93,35 @@ test.describe("authenticated pages", () => {
     ).toBeVisible();
     await expectNoViolations(page, "notebook manager");
   });
+
+  test("the note property panel has no WCAG A/AA violations", async ({
+    page,
+  }) => {
+    const note = await createNote(page.request, `A11y properties ${Date.now()}`, "Body", [
+      "type/task",
+      "status/doing",
+      "priority/high",
+    ]);
+    await page.goto(`/notes/${note.id}`);
+    await expect(page.locator("[data-note-properties]")).toBeVisible();
+    await expectNoViolations(page, "note property panel");
+  });
+
+  test("the tasks view has no WCAG A/AA violations", async ({ page }) => {
+    await createNote(page.request, `A11y tasks ${Date.now()}`, "Body", [
+      "type/task",
+      "status/todo",
+      "priority/high",
+      "due/2026-11-30",
+    ]);
+    await page.goto("/notes");
+    await waitForNotesGrid(page);
+    await page.getByRole("button", { name: "Change view" }).click();
+    await page
+      .getByRole("dialog", { name: "Views" })
+      .getByRole("radio", { name: "Tasks view" })
+      .click();
+    await expect(page.locator("[data-view-tasks]")).toBeVisible();
+    await expectNoViolations(page, "tasks view");
+  });
 });

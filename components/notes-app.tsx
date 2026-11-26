@@ -41,6 +41,7 @@ import { CommandPalette } from "@/components/command-palette";
 import { MarkdownPreview } from "@/components/markdown-preview";
 import { NoteCardActions } from "@/components/note-card-actions";
 import { NotePreview } from "@/components/note-preview";
+import { NotePropertiesPanel } from "@/components/note-properties-panel";
 import { NotebookManager } from "@/components/notebook-manager";
 import { ShortcutsHelp } from "@/components/shortcuts-help";
 import { TagManager } from "@/components/tag-manager";
@@ -53,6 +54,21 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import { signOut } from "@/lib/auth-client";
+import {
+  PRIORITIES,
+  TASK_STATUSES,
+  formatDueLabel,
+  isCompletedTask,
+  isReservedPropertyTag,
+  isTaskNote,
+  localDateTimeValue,
+  readNoteProperties,
+  visibleTags,
+  writePropertyTags,
+  type NotePropertyPatch,
+  type Priority,
+  type TaskStatus,
+} from "@/lib/note-properties";
 import { beginMutation, endMutation } from "@/lib/mutations";
 import {
   ALLOWED_IMAGE_TYPES,
@@ -81,6 +97,7 @@ import {
 import {
   applyTagEdit as rewriteTags,
   sameTag,
+  tagKey,
   type TagEditMode,
 } from "@/lib/tag-manager";
 import {
@@ -100,10 +117,20 @@ import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 import { useVisualViewport } from "@/lib/use-visual-viewport";
 import {
+  filterViewNotes,
+  groupViewNotes,
+  sortViewNotes,
+} from "@/lib/view-filters";
+import {
   VIEW_KIND_LABELS,
+  VIEW_SORT_LABELS,
+  VIEW_SORTS,
+  createDefaultViewState,
   requestViewSwitcherSave,
   useWorkspaceView,
+  type ViewFilters,
   type ViewKind,
+  type ViewSort,
 } from "@/lib/view-store";
 
 type NotesAppProps = {
@@ -122,6 +149,7 @@ type FormState = {
   title: string;
   content: string;
   tags: string;
+  propertyTags: string[];
   notebookId: string | null;
 };
 
@@ -264,7 +292,18 @@ const emptyForm: FormState = {
   title: "",
   content: "",
   tags: "",
+  propertyTags: [],
   notebookId: null,
+};
+
+const VIEW_API_SORTS: Record<ViewSort, NoteSort> = {
+  pinned: "pinned",
+  updated: "updated",
+  created: "created",
+  title: "title",
+  due: "updated",
+  priority: "updated",
+  status: "updated",
 };
 
 function readApiError(data: unknown, fallback: string) {
@@ -284,6 +323,31 @@ function parseTags(value: string) {
         .filter(Boolean),
     ),
   ).slice(0, 10);
+}
+
+function splitNoteTags(tags: string[]) {
+  return {
+    tags: visibleTags(tags),
+    propertyTags: writePropertyTags(
+      tags.filter(isReservedPropertyTag),
+      {},
+    ),
+  };
+}
+
+function mergeFormTags(form: FormState) {
+  const reserved = writePropertyTags(form.propertyTags, {});
+  const seen = new Set(reserved.map(tagKey));
+  const tags = [...reserved];
+
+  for (const tag of parseTags(form.tags)) {
+    if (isReservedPropertyTag(tag) || seen.has(tagKey(tag))) continue;
+    seen.add(tagKey(tag));
+    tags.push(tag);
+    if (tags.length === 10) break;
+  }
+
+  return tags;
 }
 
 function sortNotes(notes: Note[], mode: NoteSort) {
@@ -351,12 +415,8 @@ export function NotesApp({
   const [form, setForm] = useState<FormState>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [activeTags, setActiveTags] = useState<string[]>([]);
-  const [activeNotebook, setActiveNotebook] = useState("");
   const [pinnedOnly, setPinnedOnly] = useState(false);
-  const [sort, setSort] = useState<NoteSort>("pinned");
   const [editorMode, setEditorMode] = useState<EditorMode>("write");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [expandedActionsId, setExpandedActionsId] = useState<string | null>(
@@ -410,6 +470,64 @@ export function NotesApp({
   const workspaceView = useWorkspaceView(user.id);
   const viewState = workspaceView.state;
   const setWorkspaceViewKind = workspaceView.setKind;
+  const setViewState = workspaceView.setViewState;
+
+  const updateViewFilters = useCallback(
+    (updater: (filters: ViewFilters) => ViewFilters) => {
+      setViewState((current) => ({
+        ...current,
+        filters: updater(current.filters),
+      }));
+    },
+    [setViewState],
+  );
+
+  const search = viewState.filters.query;
+  const activeTags = viewState.filters.tags;
+  const activeNotebook = viewState.filters.notebooks[0] ?? "";
+  const sort = VIEW_API_SORTS[viewState.sort];
+  const visibleAvailableTags = useMemo(
+    () => availableTags.filter((tag) => !isReservedPropertyTag(tag)),
+    [availableTags],
+  );
+
+  const setSearch = useCallback(
+    (value: string) =>
+      updateViewFilters((filters) => ({ ...filters, query: value })),
+    [updateViewFilters],
+  );
+
+  const setActiveTags = useCallback(
+    (
+      next:
+        | string[]
+        | ((current: string[]) => string[]),
+    ) =>
+      updateViewFilters((filters) => ({
+        ...filters,
+        tags: typeof next === "function" ? next(filters.tags) : next,
+      })),
+    [updateViewFilters],
+  );
+
+  const setActiveNotebook = useCallback(
+    (next: string | ((current: string) => string)) =>
+      updateViewFilters((filters) => {
+        const current = filters.notebooks[0] ?? "";
+        const value = typeof next === "function" ? next(current) : next;
+        return {
+          ...filters,
+          notebooks: value ? [value] : [],
+        };
+      }),
+    [updateViewFilters],
+  );
+
+  const setViewSort = useCallback(
+    (value: ViewSort) =>
+      setViewState((current) => ({ ...current, sort: value })),
+    [setViewState],
+  );
 
   useBodyScrollLock(drawerOpen);
 
@@ -447,6 +565,7 @@ export function NotesApp({
   const pinRequestsRef = useRef(new Map<string, number>());
   const hasMounted = useRef(false);
   const slashListId = useId();
+  const taskGroupId = useId();
 
   const clearDraft = useCallback(() => {
     try {
@@ -637,7 +756,13 @@ export function NotesApp({
     closePreview();
     closeActions();
     setForm((current) => {
-      if (editingId || current.title || current.content || current.tags) {
+      if (
+        editingId ||
+        current.title ||
+        current.content ||
+        current.tags ||
+        current.propertyTags.length > 0
+      ) {
         return current;
       }
       return {
@@ -695,10 +820,19 @@ export function NotesApp({
           typeof parsed.content === "string" &&
           typeof parsed.tags === "string"
         ) {
+          const draftTags = parseTags(parsed.tags);
           restored = {
             title: parsed.title,
             content: parsed.content,
-            tags: parsed.tags,
+            tags: draftTags.filter((tag) => !isReservedPropertyTag(tag)).join(", "),
+            propertyTags: Array.isArray(parsed.propertyTags)
+              ? parsed.propertyTags
+                  .filter(
+                    (tag): tag is string =>
+                      typeof tag === "string" && isReservedPropertyTag(tag),
+                  )
+                  .slice(0, 10)
+              : draftTags.filter(isReservedPropertyTag),
             editingId:
               typeof parsed.editingId === "string" ? parsed.editingId : null,
             notebookId:
@@ -716,6 +850,7 @@ export function NotesApp({
           title: restored.title,
           content: restored.content,
           tags: restored.tags,
+          propertyTags: restored.propertyTags,
           notebookId: restored.notebookId,
         });
         setEditingId(restored.editingId);
@@ -732,7 +867,10 @@ export function NotesApp({
 
     const timeout = setTimeout(() => {
       const hasContent = Boolean(
-        form.title.trim() || form.content.trim() || form.tags.trim(),
+        form.title.trim() ||
+          form.content.trim() ||
+          form.tags.trim() ||
+          form.propertyTags.length > 0,
       );
 
       try {
@@ -763,8 +901,8 @@ export function NotesApp({
   }, [clearPreviewTimers, clearActionsTimers]);
 
   const effectiveTags = useMemo(
-    () => activeTags.filter((tag) => availableTags.includes(tag)),
-    [activeTags, availableTags],
+    () => activeTags.filter((tag) => visibleAvailableTags.includes(tag)),
+    [activeTags, visibleAvailableTags],
   );
   const tagsKey = effectiveTags.join(",");
   const tagFilterLabel = effectiveTags.map((tag) => `#${tag}`).join(" + ");
@@ -782,14 +920,33 @@ export function NotesApp({
       ? "Unorganized"
       : notebooksById.get(activeNotebookFilter)?.name ?? "";
   const hasFilters = Boolean(
-    debouncedSearch || pinnedOnly || tagsKey || activeNotebookFilter,
+    debouncedSearch ||
+      pinnedOnly ||
+      tagsKey ||
+      activeNotebookFilter ||
+      viewState.filters.statuses.length > 0 ||
+      viewState.filters.priorities.length > 0 ||
+      Boolean(viewState.filters.range?.from || viewState.filters.range?.to),
   );
   const slashOptions = useMemo(
     () => (slashQuery ? filterSlashCommands(slashQuery.query) : []),
     [slashQuery],
   );
 
-  const visibleNotes = useMemo(() => sortNotes(notes, sort), [notes, sort]);
+  const visibleNotes = useMemo(() => {
+    const base = pinnedOnly
+      ? notes.filter((note) => note.pinned)
+      : notes;
+    return sortViewNotes(filterViewNotes(base, viewState.filters), viewState.sort);
+  }, [notes, pinnedOnly, viewState.filters, viewState.sort]);
+  const taskNotes = useMemo(
+    () => visibleNotes.filter((note) => isTaskNote(note.tags)),
+    [visibleNotes],
+  );
+  const taskGroups = useMemo(
+    () => groupViewNotes(taskNotes, viewState.groupBy, notebooks),
+    [notebooks, taskNotes, viewState.groupBy],
+  );
   const rowCount = Math.ceil(visibleNotes.length / gridColumns);
 
   const virtualizer = useWindowVirtualizer<HTMLDivElement>({
@@ -830,12 +987,10 @@ export function NotesApp({
   }, [gridReady, updateGridScrollMargin, rowCount, selectedIds.length]);
 
   const clearFilters = useCallback(() => {
-    setSearch("");
     setDebouncedSearch("");
-    setActiveTags([]);
-    setActiveNotebook("");
+    updateViewFilters(() => createDefaultViewState().filters);
     setPinnedOnly(false);
-  }, []);
+  }, [updateViewFilters]);
 
   const selectWorkspaceView = useCallback(
     (kind: ViewKind) => setWorkspaceViewKind(kind),
@@ -917,7 +1072,14 @@ export function NotesApp({
         }
       }
     },
-    [activeNotebookFilter, debouncedSearch, pinnedOnly, sort, tagsKey],
+    [
+      activeNotebookFilter,
+      debouncedSearch,
+      pinnedOnly,
+      setActiveTags,
+      sort,
+      tagsKey,
+    ],
   );
 
   useEffect(() => {
@@ -1006,7 +1168,7 @@ export function NotesApp({
         setTagManagerBusy(false);
       }
     },
-    [showToast],
+    [setActiveTags, showToast],
   );
 
   const runNotebookMutation = useCallback(
@@ -1106,7 +1268,13 @@ export function NotesApp({
         },
       );
     },
-    [form.notebookId, notebooksById, runNotebookMutation, showToast],
+    [
+      form.notebookId,
+      notebooksById,
+      runNotebookMutation,
+      setActiveNotebook,
+      showToast,
+    ],
   );
 
   const persistNote = useCallback(async () => {
@@ -1118,7 +1286,7 @@ export function NotesApp({
       return;
     }
 
-    const tags = parseTags(form.tags);
+    const tags = mergeFormTags(form);
     const mutationId = beginMutation(editingId ? "update note" : "create note");
     setSaving(true);
     setError(null);
@@ -1157,7 +1325,7 @@ export function NotesApp({
         ),
       );
       setAvailableTags((current) =>
-        Array.from(new Set([...current, ...tags])).sort(),
+        Array.from(new Set([...current, ...visibleTags(tags)])).sort(),
       );
       const previousNotebookId = editingId
         ? notes.find((note) => note.id === editingId)?.notebookId ?? null
@@ -1446,12 +1614,14 @@ export function NotesApp({
 
   const startEditing = useCallback(
     (note: Note) => {
+      const split = splitNoteTags(note.tags);
       setEditingId(note.id);
       setEditorMode("write");
       setForm({
         title: note.title,
         content: note.content,
-        tags: note.tags.join(", "),
+        tags: split.tags.join(", "),
+        propertyTags: split.propertyTags,
         notebookId: note.notebookId,
       });
       setDraftSaved(false);
@@ -1519,6 +1689,52 @@ export function NotesApp({
       }
     },
     [sort],
+  );
+
+  const updateTaskProperty = useCallback(
+    async (note: Note, patch: NotePropertyPatch) => {
+      const nextTags = writePropertyTags(note.tags, patch);
+      const unchanged =
+        nextTags.length === note.tags.length &&
+        nextTags.every((tag, index) => tag === note.tags[index]);
+      if (unchanged) return;
+
+      const mutationId = beginMutation("update task");
+      mutationVersionRef.current += 1;
+      setNotes((current) =>
+        current.map((item) =>
+          item.id === note.id ? { ...item, tags: nextTags } : item,
+        ),
+      );
+
+      try {
+        const response = await fetch(`/api/notes/${note.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tags: nextTags }),
+        });
+
+        if (!response.ok) throw new Error("Could not update the task.");
+
+        const saved = (await response.json()) as Note;
+        mutationVersionRef.current += 1;
+        setNotes((current) =>
+          current.map((item) => (item.id === note.id ? saved : item)),
+        );
+        setAvailableTags((current) =>
+          Array.from(new Set([...current, ...visibleTags(saved.tags)])).sort(),
+        );
+      } catch {
+        mutationVersionRef.current += 1;
+        setNotes((current) =>
+          current.map((item) => (item.id === note.id ? note : item)),
+        );
+        setError("Could not update the task. Your change was reverted.");
+      } finally {
+        endMutation(mutationId);
+      }
+    },
+    [],
   );
 
   const toggleSelected = useCallback((id: string) => {
@@ -1857,7 +2073,13 @@ export function NotesApp({
 
       if (event.key === "Escape" && drawerOpen) {
         event.preventDefault();
-        if (editingId || form.title || form.content || form.tags) {
+        if (
+          editingId ||
+          form.title ||
+          form.content ||
+          form.tags ||
+          form.propertyTags.length > 0
+        ) {
           cancelEditing();
         } else {
           closeDrawer();
@@ -1902,7 +2124,9 @@ export function NotesApp({
     active: drawerOpen && !paletteOpen && !tagManagerOpen,
   });
 
-  const formHasContent = Boolean(form.title || form.content || form.tags);
+  const formHasContent = Boolean(
+    form.title || form.content || form.tags || form.propertyTags.length > 0,
+  );
   const editorImageIds = useMemo(
     () => extractImageIds(form.content),
     [form.content],
@@ -1917,33 +2141,163 @@ export function NotesApp({
       : "Saving draft...";
   const searchPending = search !== debouncedSearch;
   const bulkTagName = parseTags(bulkTag)[0] ?? "";
-  const emptyTitle = debouncedSearch
-    ? "No matching notes"
-    : activeNotebookFilter
-      ? `No notes in ${activeNotebookLabel}`
-      : pinnedOnly
-        ? "No pinned notes"
-        : effectiveTags.length > 0
-          ? "Nothing tagged yet"
-          : "Your space is ready";
-  const emptyDescription = debouncedSearch
-    ? "Try a different word or clear the search."
-    : activeNotebookFilter && effectiveTags.length > 0
-      ? `No note in ${activeNotebookLabel} matches all of ${tagFilterLabel}.`
-      : activeNotebookFilter && pinnedOnly
-        ? `Pin a note in ${activeNotebookLabel} or clear the filters.`
+  const emptyTitle =
+    viewState.kind === "tasks" && !hasFilters
+      ? "No tasks yet"
+      : debouncedSearch
+        ? "No matching notes"
         : activeNotebookFilter
-          ? `Move a note into ${activeNotebookLabel} or clear the filter.`
-          : pinnedOnly && effectiveTags.length > 0
-            ? `No pinned note matches all of ${tagFilterLabel}.`
-            : pinnedOnly
-              ? "Pin a note or turn off the pinned filter."
-              : effectiveTags.length > 0
-                ? `There are no notes tagged “${tagFilterLabel}”.`
-                : "Capture a thought, then pin and tag it for later.";
+          ? `No notes in ${activeNotebookLabel}`
+          : pinnedOnly
+            ? "No pinned notes"
+            : effectiveTags.length > 0
+              ? "Nothing tagged yet"
+              : "Your space is ready";
+  const emptyDescription =
+    viewState.kind === "tasks" && !hasFilters
+      ? "Open a note, turn on Task, and set a status to see it here."
+      : debouncedSearch
+        ? "Try a different word or clear the search."
+        : activeNotebookFilter && effectiveTags.length > 0
+          ? `No note in ${activeNotebookLabel} matches all of ${tagFilterLabel}.`
+          : activeNotebookFilter && pinnedOnly
+            ? `Pin a note in ${activeNotebookLabel} or clear the filters.`
+            : activeNotebookFilter
+              ? `Move a note into ${activeNotebookLabel} or clear the filter.`
+              : pinnedOnly && effectiveTags.length > 0
+                ? `No pinned note matches all of ${tagFilterLabel}.`
+                : pinnedOnly
+                  ? "Pin a note or turn off the pinned filter."
+                  : effectiveTags.length > 0
+                    ? `There are no notes tagged “${tagFilterLabel}”.`
+                    : "Capture a thought, then pin and tag it for later.";
+  const emptyState = (
+    <div className="rounded-2xl border border-dashed border-border px-6 py-14 text-center">
+      <div className="mx-auto grid size-12 place-items-center rounded-full bg-surface-accent/10 text-surface-accent">
+        <BookOpenIcon className="size-5" aria-hidden />
+      </div>
+      <p className="mt-4 font-medium">{emptyTitle}</p>
+      <p className="mt-1 text-sm text-muted-foreground">{emptyDescription}</p>
+      {hasFilters ? (
+        <Button
+          type="button"
+          variant="outline"
+          onClick={clearFilters}
+          className="mt-5"
+        >
+          Clear filters
+        </Button>
+      ) : (
+        <Button type="button" onClick={openDrawer} className="mt-5">
+          <PlusIcon aria-hidden />
+          Create your first note
+        </Button>
+      )}
+    </div>
+  );
   const allVisibleSelected =
     visibleNotes.length > 0 &&
     visibleNotes.every((note) => selectedIds.includes(note.id));
+
+  function renderTaskRow(note: Note) {
+    const properties = readNoteProperties(note.tags);
+    const completed = isCompletedTask(properties);
+    const dueLabel = formatDueLabel(properties.due);
+    const selectClass =
+      "h-9 min-w-0 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:h-8";
+    const dateClass =
+      "h-11 min-w-0 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:h-8";
+
+    return (
+      <li
+        key={note.id}
+        data-task-row=""
+        className="flex flex-col gap-3 rounded-xl border bg-card/70 p-3 sm:flex-row sm:items-center"
+      >
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <input
+            type="checkbox"
+            checked={completed}
+            aria-label={`Mark ${note.title || "Untitled note"} ${completed ? "not complete" : "complete"}`}
+            onChange={(event) => {
+              const checked = event.target.checked;
+              const patch: NotePropertyPatch = {
+                completedAt: checked ? localDateTimeValue() : null,
+              };
+              if (checked) patch.status = "done";
+              else if (properties.status === "done") patch.status = "todo";
+              void updateTaskProperty(note, patch);
+            }}
+            className="mt-0.5 size-5 shrink-0 accent-[var(--surface-accent)]"
+          />
+          <div className="min-w-0">
+            <Link
+              href={`/notes/${note.id}`}
+              className="line-clamp-2 break-words text-sm font-semibold hover:text-surface-accent focus-visible:underline"
+            >
+              {note.title}
+            </Link>
+            <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+              {dueLabel ? `Due ${dueLabel}` : "No due date"}
+              {completed ? " · Completed" : ""}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+          <select
+            aria-label={`Status for ${note.title || "Untitled note"}`}
+            value={properties.status ?? ""}
+            onChange={(event) =>
+              void updateTaskProperty(note, {
+                status: (event.target.value || null) as TaskStatus | null,
+              })
+            }
+            className={selectClass}
+          >
+            <option value="">No status</option>
+            {TASK_STATUSES.map((status) => (
+              <option key={status} value={status}>
+                {status === "todo"
+                  ? "To do"
+                  : status === "doing"
+                    ? "In progress"
+                    : status === "done"
+                      ? "Done"
+                      : "Canceled"}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label={`Priority for ${note.title || "Untitled note"}`}
+            value={properties.priority ?? ""}
+            onChange={(event) =>
+              void updateTaskProperty(note, {
+                priority: (event.target.value || null) as Priority | null,
+              })
+            }
+            className={selectClass}
+          >
+            <option value="">No priority</option>
+            {PRIORITIES.map((priority) => (
+              <option key={priority} value={priority}>
+                {priority[0].toUpperCase()}{priority.slice(1)}
+              </option>
+            ))}
+          </select>
+          <input
+            type="date"
+            aria-label={`Due date for ${note.title || "Untitled note"}`}
+            value={properties.due?.value.slice(0, 10) ?? ""}
+            onChange={(event) =>
+              void updateTaskProperty(note, { due: event.target.value || null })
+            }
+            className={dateClass}
+          />
+        </div>
+      </li>
+    );
+  }
 
   function renderNoteCard(note: Note) {
     const selected = selectedIds.includes(note.id);
@@ -1970,8 +2324,9 @@ export function NotesApp({
       : notebookName
         ? 2
         : 3;
-    const visibleTags = note.tags.slice(0, badgeSlots);
-    const hiddenTagCount = note.tags.length - visibleTags.length;
+    const displayTags = visibleTags(note.tags);
+    const badgeTags = displayTags.slice(0, badgeSlots);
+    const hiddenTagCount = displayTags.length - badgeTags.length;
     const actionsOpen = expandedActionsId === note.id;
     const noteHref = `/notes/${note.id}`;
 
@@ -2083,7 +2438,7 @@ export function NotesApp({
                   Pinned
                 </Badge>
               )}
-              {visibleTags.map((tag) => (
+              {badgeTags.map((tag) => (
                 <Badge
                   key={tag}
                   variant="outline"
@@ -2297,7 +2652,7 @@ export function NotesApp({
           </p>
         )}
 
-        {viewState.kind !== "list" && (
+        {viewState.kind !== "list" && viewState.kind !== "tasks" && (
           <div
             role="status"
             data-view-placeholder=""
@@ -2409,7 +2764,7 @@ export function NotesApp({
                   </Button>
                 );
               })}
-              {availableTags.length > 0 && (
+              {visibleAvailableTags.length > 0 && (
                 <>
                   <span
                     className="mx-1 h-5 w-px bg-border"
@@ -2425,7 +2780,7 @@ export function NotesApp({
                   >
                     All tags
                   </Button>
-                  {availableTags.map((tag) => {
+                  {visibleAvailableTags.map((tag) => {
                     const active = effectiveTags.includes(tag);
 
                     return (
@@ -2467,14 +2822,15 @@ export function NotesApp({
                 </Label>
                 <select
                   id="note-sort"
-                  value={sort}
-                  onChange={(event) => setSort(event.target.value as NoteSort)}
+                  value={viewState.sort}
+                  onChange={(event) => setViewSort(event.target.value as ViewSort)}
                   className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
                 >
-                  <option value="pinned">Pinned first</option>
-                  <option value="updated">Recently updated</option>
-                  <option value="created">Recently created</option>
-                  <option value="title">Title A–Z</option>
+                  {VIEW_SORTS.map((option) => (
+                    <option key={option} value={option}>
+                      {VIEW_SORT_LABELS[option]}
+                    </option>
+                  ))}
                 </select>
                 <Button
                   type="button"
@@ -2614,31 +2970,41 @@ export function NotesApp({
                   />
                 ))}
               </div>
-            ) : visibleNotes.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-border px-6 py-14 text-center">
-                <div className="mx-auto grid size-12 place-items-center rounded-full bg-surface-accent/10 text-surface-accent">
-                  <BookOpenIcon className="size-5" aria-hidden />
+            ) : viewState.kind === "tasks" ? (
+              taskGroups.length === 0 ? (
+                emptyState
+              ) : (
+                <div data-view-tasks="" className="grid gap-4">
+                  {taskGroups.map((group) => {
+                    const headingId = `${taskGroupId}-${group.id}`;
+                    return (
+                      <section
+                        key={group.id}
+                        role="group"
+                        aria-labelledby={headingId}
+                        className="rounded-2xl border bg-card/40 p-4"
+                      >
+                        <div className="mb-3 flex items-center gap-2">
+                          <h2
+                            id={headingId}
+                            className="text-sm font-semibold"
+                          >
+                            {group.label}
+                          </h2>
+                          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                            {group.notes.length}
+                          </span>
+                        </div>
+                        <ul className="grid gap-2">
+                          {group.notes.map(renderTaskRow)}
+                        </ul>
+                      </section>
+                    );
+                  })}
                 </div>
-                <p className="mt-4 font-medium">{emptyTitle}</p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {emptyDescription}
-                </p>
-                {hasFilters ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={clearFilters}
-                    className="mt-5"
-                  >
-                    Clear filters
-                  </Button>
-                ) : (
-                  <Button type="button" onClick={openDrawer} className="mt-5">
-                    <PlusIcon aria-hidden />
-                    Create your first note
-                  </Button>
-                )}
-              </div>
+              )
+            ) : visibleNotes.length === 0 ? (
+              emptyState
             ) : !gridReady ? (
                 <div className="grid grid-cols-1 gap-4 min-[360px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
                   {visibleNotes.map(renderNoteCard)}
@@ -2709,7 +3075,7 @@ export function NotesApp({
 
       <CommandPalette
         open={paletteOpen}
-        tags={availableTags}
+        tags={visibleAvailableTags}
         notebooks={notebooks}
         notes={notes}
         pinnedOnly={pinnedOnly}
@@ -2724,7 +3090,7 @@ export function NotesApp({
         onApplyTemplate={applyTemplate}
         onTogglePinnedFilter={() => setPinnedOnly((current) => !current)}
         onSelectView={selectWorkspaceView}
-        onSaveView={requestViewSwitcherSave}
+        onSaveView={() => requestViewSwitcherSave(viewState.filters)}
         onClearFilters={clearFilters}
         onFilterTag={(tag) => {
           clearFilters();
@@ -2740,7 +3106,7 @@ export function NotesApp({
 
       <TagManager
         open={tagManagerOpen}
-        tags={availableTags}
+        tags={visibleAvailableTags}
         busy={tagManagerBusy}
         error={tagManagerError}
         onClose={() => setTagManagerOpen(false)}
@@ -2900,7 +3266,8 @@ export function NotesApp({
                       aria-describedby="note-tags-help"
                     />
                     <p id="note-tags-help" className="text-xs text-muted-foreground">
-                      Comma separated, up to 10 tags.
+                      Comma separated, up to 10 tags. Properties are managed
+                      below.
                     </p>
                   </div>
 
@@ -2926,6 +3293,18 @@ export function NotesApp({
                       ))}
                     </select>
                   </div>
+
+                  <NotePropertiesPanel
+                    tags={form.propertyTags}
+                    disabled={saving}
+                    onChange={(next) => {
+                      markDraftDirty();
+                      setForm((current) => ({
+                        ...current,
+                        propertyTags: writePropertyTags(next, {}),
+                      }));
+                    }}
+                  />
 
                   <div className="flex flex-col gap-2 sm:flex-row">
                     <Button type="submit" disabled={saving} className="flex-1">

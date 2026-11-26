@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  formatDueLabel,
+  isCompletedTask,
   isDueOverdue,
   isDueToday,
   isReservedPropertyTag,
   isTaskNote,
+  localDateTimeValue,
   readNoteProperties,
   visibleTags,
   writePropertyTags,
@@ -131,5 +134,25 @@ describe("due helpers", () => {
     expect(
       isDueOverdue({ value: "2026-11-26T17:00", allDay: false }, now),
     ).toBe(false);
+  });
+});
+
+describe("completion helpers", () => {
+  it("treats a done status or completion timestamp as complete", () => {
+    expect(isCompletedTask(readNoteProperties(["status/done"]))).toBe(true);
+    expect(
+      isCompletedTask(readNoteProperties(["completed/2026-11-26T12:00"])),
+    ).toBe(true);
+    expect(isCompletedTask(readNoteProperties(["status/canceled"]))).toBe(false);
+  });
+
+  it("formats local timestamps and due labels for the editor", () => {
+    expect(localDateTimeValue(new Date(2026, 10, 26, 9, 5))).toBe(
+      "2026-11-26T09:05",
+    );
+    expect(formatDueLabel({ value: "2026-11-30T09:00", allDay: false })).toBe(
+      "2026-11-30 · 09:00",
+    );
+    expect(formatDueLabel(null)).toBe("");
   });
 });

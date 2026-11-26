@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import { SearchIcon } from "lucide-react";
 
 import { Input } from "@/components/ui/input";
+import { visibleTags } from "@/lib/note-properties";
 import { NOTE_TEMPLATES } from "@/lib/templates";
 import {
   UNORGANIZED_NOTEBOOK,
@@ -318,7 +319,12 @@ export function CommandPalette({
       id: `note-${note.id}`,
       group: query.trim() ? "Notes" : "Recent notes",
       label: note.title,
-      hint: note.tags.length > 0 ? note.tags.map((tag) => `#${tag}`).join(" ") : "Open in editor",
+      hint:
+        visibleTags(note.tags).length > 0
+          ? visibleTags(note.tags)
+              .map((tag) => `#${tag}`)
+              .join(" ")
+          : "Open in editor",
       run: () => onOpenNote(note),
     }));
   }, [notes, query, results, onOpenNote]);

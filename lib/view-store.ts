@@ -91,11 +91,13 @@ export type WorkspaceViewSnapshot = {
 export const MAX_SAVED_VIEWS = 50;
 export const MAX_SAVED_VIEW_NAME_LENGTH = 40;
 export const VIEW_SWITCHER_SAVE_EVENT = "notes:view-switcher-save";
+export const VIEW_SWITCHER_APPLY_EVENT = "notes:view-switcher-apply";
 
 const viewKindSchema = z.enum(VIEW_KINDS);
 const viewSortSchema = z.enum(VIEW_SORTS);
 const viewGroupingSchema = z.enum(VIEW_GROUPINGS);
 const dateOnlySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const partialDateSchema = z.union([dateOnlySchema, z.literal("")]);
 
 const viewFiltersSchema = z.object({
   query: z.string(),
@@ -104,7 +106,7 @@ const viewFiltersSchema = z.object({
   statuses: z.array(z.enum(TASK_STATUSES)),
   priorities: z.array(z.enum(PRIORITIES)),
   range: z
-    .object({ from: dateOnlySchema, to: dateOnlySchema })
+    .object({ from: partialDateSchema, to: partialDateSchema })
     .nullable(),
   includeCompleted: z.boolean(),
 });
@@ -145,7 +147,7 @@ export function createDefaultViewState(
       range: null,
       includeCompleted: false,
     },
-    sort: "updated",
+    sort: "pinned",
     groupBy: "status",
     savedViewId: null,
   };
@@ -304,9 +306,28 @@ function createSavedViewId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function requestViewSwitcherSave() {
+function dispatchViewEvent(name: string, detail: unknown) {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new Event(VIEW_SWITCHER_SAVE_EVENT));
+  const event = new Event(name) as Event & { detail?: unknown };
+  Object.defineProperty(event, "detail", { value: detail });
+  window.dispatchEvent(event);
+}
+
+export function requestViewSwitcherSave(filters?: ViewFilters) {
+  dispatchViewEvent(VIEW_SWITCHER_SAVE_EVENT, filters ? { filters } : null);
+}
+
+export function requestViewApply(filters: ViewFilters) {
+  dispatchViewEvent(VIEW_SWITCHER_APPLY_EVENT, { filters });
+}
+
+export function readViewEventFilters(event: Event): ViewFilters | null {
+  const detail = (event as Event & { detail?: unknown }).detail;
+  if (!detail || typeof detail !== "object") return null;
+  const candidate = (detail as { filters?: unknown }).filters;
+  if (!candidate || typeof candidate !== "object") return null;
+  const parsed = viewFiltersSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
 }
 
 export type WorkspaceView = {
@@ -319,7 +340,7 @@ export type WorkspaceView = {
   setDefaultView: (kind: ViewKind) => void;
   resetView: () => void;
   applySavedView: (id: string) => boolean;
-  saveView: (name: string) => SavedView | null;
+  saveView: (name: string, filters?: ViewFilters) => SavedView | null;
   renameView: (id: string, name: string) => boolean;
   deleteView: (id: string) => void;
 };
@@ -383,17 +404,26 @@ export function useWorkspaceView(userId: string): WorkspaceView {
         defaultKind: current.defaultKind,
         savedViewId: target.id,
       });
+      dispatchViewEvent(VIEW_SWITCHER_APPLY_EVENT, {
+        filters: target.state.filters,
+      });
       return true;
     },
     [userId],
   );
 
   const saveView = useCallback(
-    (name: string) => {
+    (name: string, filters?: ViewFilters) => {
       const normalized = normalizeSavedViewName(name);
       if (!normalized) return null;
 
       const currentState = readViewState(userId);
+      const parsedFilters = filters
+        ? viewFiltersSchema.safeParse(filters)
+        : null;
+      const nextState = parsedFilters?.success
+        ? { ...currentState, filters: parsedFilters.data }
+        : currentState;
       const existing = readSavedViews(userId);
       if (existing.length >= MAX_SAVED_VIEWS) return null;
 
@@ -401,14 +431,14 @@ export function useWorkspaceView(userId: string): WorkspaceView {
       const view: SavedView = {
         id: createSavedViewId(),
         name: normalized,
-        state: { ...currentState, savedViewId: null },
+        state: { ...nextState, savedViewId: null },
         createdAt: now,
         updatedAt: now,
       };
 
       commitWorkspace(
         userId,
-        { ...currentState, savedViewId: view.id },
+        { ...nextState, savedViewId: view.id },
         [view, ...existing],
       );
       return view;

@@ -7,6 +7,7 @@ import {
   parseSavedViews,
   parseViewState,
   readSavedViews,
+  readViewEventFilters,
   readViewState,
   savedViewsStorageKey,
   viewStateStorageKey,
@@ -69,6 +70,28 @@ describe("view state parsing", () => {
 
     first.filters.tags.push("work");
     expect(second.filters.tags).toEqual([]);
+  });
+
+  it("allows an incomplete due range while a date input is edited", () => {
+    const state = {
+      ...createDefaultViewState(),
+      filters: {
+        ...createDefaultViewState().filters,
+        range: { from: "2026-11-30", to: "" },
+      },
+    };
+
+    expect(parseViewState(state)).toEqual(state);
+  });
+
+  it("reads filter details from plain view events", () => {
+    const event = new Event("notes:view-switcher-save");
+    Object.defineProperty(event, "detail", {
+      value: { filters: { ...createDefaultViewState().filters, query: "task" } },
+    });
+
+    expect(readViewEventFilters(event)?.query).toBe("task");
+    expect(readViewEventFilters(new Event("notes:view-switcher-save"))).toBeNull();
   });
 });
 
