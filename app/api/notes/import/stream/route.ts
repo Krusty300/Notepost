@@ -171,18 +171,19 @@ export async function POST(request: Request) {
 
     const rows = await queryLog("import.stream.images", () =>
       prisma.$transaction(
-        batch.map((image) =>
-          prisma.noteImage.create({
+        batch.map((image) => {
+          const bytes = Buffer.from(image.data, "base64");
+          return prisma.noteImage.create({
             data: {
               name: image.name,
               mimeType: image.mimeType,
-              size: image.size,
-              data: new Uint8Array(Buffer.from(image.data, "base64")),
+              size: bytes.byteLength,
+              data: new Uint8Array(bytes),
               userId: user.id,
               ...(image.createdAt ? { createdAt: new Date(image.createdAt) } : {}),
             },
-          }),
-        ),
+          });
+        }),
       ),
     );
 
@@ -470,14 +471,25 @@ export async function POST(request: Request) {
       notebooks: await getNotebooks(user.id),
     });
   } catch (error) {
-    await rollback().catch(() => undefined);
-    const status =
-      error instanceof ImportStreamError ? error.status : 400;
-    const message =
-      error instanceof Error
+    let rollbackFailed = false;
+    try {
+      await rollback();
+    } catch (rollbackError) {
+      rollbackFailed = true;
+      console.error("Stream import rollback failed", rollbackError);
+    }
+
+    const status = rollbackFailed
+      ? 500
+      : error instanceof ImportStreamError
+        ? error.status
+        : 400;
+    const message = rollbackFailed
+      ? "The import failed and its partial changes could not be rolled back."
+      : error instanceof Error
         ? error.message
         : "The import stream could not be applied.";
 
-    return NextResponse.json({ error: message }, { status });
+    return NextResponse.json({ error: message, rollbackFailed }, { status });
   }
 }

@@ -5,6 +5,7 @@ export const UNORGANIZED_NOTEBOOK = "unorganized";
 export const ALL_NOTEBOOKS = "all";
 export const MAX_NOTEBOOK_NAME_LENGTH = 60;
 export const MAX_NOTEBOOKS = 100;
+export const MAX_NOTE_CONTENT_LENGTH = 20_000;
 
 export function normalizeNotebookName(value: string) {
   return value.trim().replace(/\s+/g, " ");
@@ -41,6 +42,22 @@ export function countWords(value: string) {
   return trimmed ? trimmed.split(/\s+/).length : 0;
 }
 
+const EXACT_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "medium",
+  timeStyle: "medium",
+  timeZone: "UTC",
+});
+
+/**
+ * Locale-independent timestamp text so server and client renders match during
+ * hydration. Times are shown in UTC because stored timestamps are UTC.
+ */
+export function formatExactDate(value: string | Date) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "unknown date";
+  return EXACT_DATE_FORMATTER.format(date);
+}
+
 export function formatRelativeDate(value: string) {
   const timestamp = new Date(value).getTime();
 
@@ -57,7 +74,7 @@ export function formatRelativeDate(value: string) {
   const days = Math.round(hours / 24);
   if (days < 7) return `${days}d ago`;
 
-  return new Date(value).toLocaleDateString();
+  return formatExactDate(value);
 }
 
 export const NOTE_SORTS = ["pinned", "updated", "created", "title"] as const;
@@ -70,6 +87,53 @@ export type Notebook = {
   noteCount: number;
   createdAt: string;
   updatedAt: string;
+};
+
+export const TAG_COLORS = [
+  "none",
+  "slate",
+  "blue",
+  "green",
+  "amber",
+  "rose",
+  "violet",
+] as const;
+
+export type TagColor = (typeof TAG_COLORS)[number];
+
+export const TAG_COLOR_LABELS: Record<TagColor, string> = {
+  none: "No color",
+  slate: "Slate",
+  blue: "Blue",
+  green: "Green",
+  amber: "Amber",
+  rose: "Rose",
+  violet: "Violet",
+};
+
+/** A tag directory entry. Note membership still lives on `Note.tags`. */
+export type Tag = {
+  id: string;
+  name: string;
+  nameKey: string;
+  color: TagColor | null;
+  description: string | null;
+  noteCount: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type TagsResponse = {
+  tags: Tag[];
+};
+
+export type TagMutationResponse = TagsResponse & {
+  tag: Tag;
+  updated: number;
+};
+
+export type TagMergeResponse = TagsResponse & {
+  updated: number;
 };
 
 export type Note = {
@@ -142,6 +206,7 @@ export const BULK_ACTIONS = [
   "unpin",
   "addTag",
   "removeTag",
+  "setKind",
   "moveToNotebook",
   "delete",
 ] as const;

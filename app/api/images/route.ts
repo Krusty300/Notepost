@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 
-import { getOrphanImages, serializeImageMeta } from "@/lib/image-store";
+import {
+  getOrphanImages,
+  IMAGE_LIST_LIMIT,
+  serializeImageMeta,
+} from "@/lib/image-store";
 import {
   ALLOWED_IMAGE_TYPES,
   MAX_IMAGE_BYTES,
@@ -19,7 +23,15 @@ export async function GET() {
   const [images, orphans] = await Promise.all([
     prisma.noteImage.findMany({
       where: { userId: user.id },
+      select: {
+        id: true,
+        name: true,
+        mimeType: true,
+        size: true,
+        createdAt: true,
+      },
       orderBy: { createdAt: "desc" },
+      take: IMAGE_LIST_LIMIT,
     }),
     getOrphanImages(user.id),
   ]);

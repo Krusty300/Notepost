@@ -58,13 +58,24 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     );
   }
 
+  const { expectedUpdatedAt, ...updateFields } = parsed.data;
+  if (
+    expectedUpdatedAt &&
+    existing.updatedAt.toISOString() !== expectedUpdatedAt
+  ) {
+    return NextResponse.json(
+      { error: "This note changed since you opened it. Refresh before trying again." },
+      { status: 409 },
+    );
+  }
+
   try {
     const notebookId =
-      parsed.data.notebookId === undefined
+      updateFields.notebookId === undefined
         ? undefined
-        : await resolveNotebookId(user.id, parsed.data.notebookId);
+        : await resolveNotebookId(user.id, updateFields.notebookId);
     const data = {
-      ...parsed.data,
+      ...updateFields,
       ...(notebookId === undefined ? {} : { notebookId }),
     };
 

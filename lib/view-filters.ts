@@ -1,8 +1,16 @@
 import {
+  NOTE_KIND_PROPERTY_KEYS,
   PRIORITIES,
   TASK_STATUSES,
+  effectiveRemindAt,
   isCompletedTask,
+  isNoteComplete,
+  isReminderOverdue,
+  localDateString,
   readNoteProperties,
+  resolveNoteKind,
+  visibleTags,
+  type NoteKind,
   type Priority,
   type TaskStatus,
 } from "@/lib/note-properties";
@@ -20,6 +28,13 @@ export type NoteViewGroup = {
   id: string;
   label: string;
   notes: Note[];
+};
+
+export type ViewFilterOptions = {
+  /** Only the Tasks view hides completed notes; every other view keeps them visible. */
+  hideCompleted?: boolean;
+  /** Restricts a view to one note kind without changing the saved filters. */
+  kind?: NoteKind;
 };
 
 const STATUS_LABELS: Record<TaskStatus, string> = {
@@ -57,9 +72,17 @@ function sortByBaseMode(notes: Note[], mode: NoteSort) {
   }
 }
 
-export function matchesViewFilters(note: Note, filters: ViewFilters) {
+export function matchesViewFilters(
+  note: Note,
+  filters: ViewFilters,
+  options: ViewFilterOptions = {},
+) {
   const properties = readNoteProperties(note.tags);
+  const kind = resolveNoteKind(note.tags);
+  const allowed = new Set(NOTE_KIND_PROPERTY_KEYS[kind]);
   const query = filters.query.trim().toLocaleLowerCase();
+
+  if (options.kind && kind !== options.kind) return false;
 
   if (
     query &&
@@ -78,31 +101,49 @@ export function matchesViewFilters(note: Note, filters: ViewFilters) {
   if (filters.tags.some((tag) => !hasTag(note.tags, tag))) return false;
   if (
     filters.statuses.length > 0 &&
-    (!properties.status || !filters.statuses.includes(properties.status))
+    (!allowed.has("status") ||
+      !properties.status ||
+      !filters.statuses.includes(properties.status))
   ) {
     return false;
   }
   if (
     filters.priorities.length > 0 &&
-    (!properties.priority || !filters.priorities.includes(properties.priority))
+    (!allowed.has("priority") ||
+      !properties.priority ||
+      !filters.priorities.includes(properties.priority))
   ) {
     return false;
   }
 
   if (filters.range?.from && filters.range.to) {
-    const dueDate = properties.due?.value.slice(0, 10) ?? "";
-    if (!dueDate || dueDate < filters.range.from || dueDate > filters.range.to) {
+    const dateValue =
+      kind === "reminder"
+        ? effectiveRemindAt(properties)
+        : (properties.due?.value ?? null);
+    const day = dateValue?.slice(0, 10) ?? "";
+    if (!day || day < filters.range.from || day > filters.range.to) {
       return false;
     }
   }
 
-  if (!filters.includeCompleted && isCompletedTask(properties)) return false;
+  if (
+    options.hideCompleted !== false &&
+    !filters.includeCompleted &&
+    isCompletedTask(properties)
+  ) {
+    return false;
+  }
 
   return true;
 }
 
-export function filterViewNotes(notes: Note[], filters: ViewFilters) {
-  return notes.filter((note) => matchesViewFilters(note, filters));
+export function filterViewNotes(
+  notes: Note[],
+  filters: ViewFilters,
+  options: ViewFilterOptions = {},
+) {
+  return notes.filter((note) => matchesViewFilters(note, filters, options));
 }
 
 const priorityRank: Record<Priority, number> = {
@@ -127,8 +168,16 @@ export function sortViewNotes(notes: Note[], sort: ViewSort) {
 
   if (sort === "due") {
     return sorted.sort((a, b) => {
-      const left = readNoteProperties(a.tags).due?.value ?? "";
-      const right = readNoteProperties(b.tags).due?.value ?? "";
+      const leftProperties = readNoteProperties(a.tags);
+      const rightProperties = readNoteProperties(b.tags);
+      const left =
+        leftProperties.kind === "reminder"
+          ? (effectiveRemindAt(leftProperties) ?? "")
+          : (leftProperties.due?.value ?? "");
+      const right =
+        rightProperties.kind === "reminder"
+          ? (effectiveRemindAt(rightProperties) ?? "")
+          : (rightProperties.due?.value ?? "");
       if (!left && !right) return b.updatedAt.localeCompare(a.updatedAt);
       if (!left) return 1;
       if (!right) return -1;
@@ -147,6 +196,22 @@ export function sortViewNotes(notes: Note[], sort: ViewSort) {
       return (
         leftRank - rightRank || b.updatedAt.localeCompare(a.updatedAt)
       );
+    });
+  }
+
+  if (sort === "notebook") {
+    return sorted.sort(
+      (a, b) =>
+        (a.notebookId ?? "").localeCompare(b.notebookId ?? "") ||
+        b.updatedAt.localeCompare(a.updatedAt),
+    );
+  }
+
+  if (sort === "tags") {
+    return sorted.sort((a, b) => {
+      const left = visibleTags(a.tags).join(" ").toLocaleLowerCase();
+      const right = visibleTags(b.tags).join(" ").toLocaleLowerCase();
+      return left.localeCompare(right) || b.updatedAt.localeCompare(a.updatedAt);
     });
   }
 
@@ -220,4 +285,75 @@ export function groupViewNotes(
       notes: notes.filter((note) => note.notebookId === null),
     },
   ].filter((group) => group.notes.length > 0);
+}
+
+type AgendaGroup = {
+  id: string;
+  label: string;
+  order: number;
+  notes: Note[];
+};
+
+const AGENDA_DAY_FORMAT = new Intl.DateTimeFormat("en-US", {
+  month: "long",
+  day: "numeric",
+  year: "numeric",
+});
+
+function agendaDayLabel(day: string, now: Date) {
+  if (day === localDateString(now)) return "Today";
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  if (day === localDateString(tomorrow)) return "Tomorrow";
+  return AGENDA_DAY_FORMAT.format(new Date(`${day}T12:00:00`));
+}
+
+/** Chronological reminder agenda with urgency buckets and a done section. */
+export function groupReminderAgenda(
+  notes: Note[],
+  now = new Date(),
+): NoteViewGroup[] {
+  const groups = new Map<string, AgendaGroup>();
+
+  function add(id: string, label: string, order: number, note: Note) {
+    const group = groups.get(id) ?? { id, label, order, notes: [] };
+    group.notes.push(note);
+    groups.set(id, group);
+  }
+
+  for (const note of notes) {
+    const properties = readNoteProperties(note.tags);
+
+    if (isNoteComplete(properties)) {
+      add("done", "Done", 5, note);
+      continue;
+    }
+    if (!properties.remindAt) {
+      add("unscheduled", "No reminder date", 4, note);
+      continue;
+    }
+    if (isReminderOverdue(properties, now)) {
+      add("overdue", "Overdue", 0, note);
+      continue;
+    }
+
+    const day = effectiveRemindAt(properties)?.slice(0, 10) ?? "";
+    add(`date:${day}`, agendaDayLabel(day, now), 1, note);
+  }
+
+  return Array.from(groups.values())
+    .sort((a, b) => {
+      if (a.order !== b.order) return a.order - b.order;
+      return a.id.localeCompare(b.id);
+    })
+    .map((group) => ({
+      id: group.id,
+      label: group.label,
+      notes: [...group.notes].sort((a, b) => {
+        const left = effectiveRemindAt(readNoteProperties(a.tags)) ?? "";
+        const right = effectiveRemindAt(readNoteProperties(b.tags)) ?? "";
+        return (
+          left.localeCompare(right) || b.updatedAt.localeCompare(a.updatedAt)
+        );
+      }),
+    }));
 }

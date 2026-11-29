@@ -1,4 +1,30 @@
+import {
+  NOTE_KIND_PROPERTY_KEYS,
+  NOTE_KIND_LABELS,
+  NOTE_PROPERTY_KEYS,
+  resolveNoteKind,
+  type NoteKind,
+  type NotePropertyKey,
+} from "@/lib/note-kinds";
 import { MAX_TAG_LENGTH, MAX_TAGS_PER_NOTE } from "@/lib/tag-manager";
+
+export {
+  NOTE_KINDS,
+  NOTE_KIND_LABELS,
+  NOTE_KIND_DESCRIPTIONS,
+  NOTE_KIND_PROPERTY_KEYS,
+  NOTE_KIND_TYPE_VALUES,
+  NOTE_PROPERTY_KEYS,
+  allowsNoteProperty,
+  isNotePropertyKey,
+  noteKindTag,
+  noteKindFromTag,
+  noteKindFromTypeValue,
+  resolveNoteKind,
+  type EditableNoteKind,
+  type NoteKind,
+  type NotePropertyKey,
+} from "@/lib/note-kinds";
 
 export const TASK_STATUSES = ["todo", "doing", "done", "canceled"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
@@ -12,17 +38,21 @@ export type Recurrence = (typeof FIXED_RECURRENCES)[number] | `${number}d`;
 export const SNOOZE_DURATIONS = ["15m", "1h", "1d"] as const;
 export type SnoozeDuration = (typeof SNOOZE_DURATIONS)[number];
 
-export const PROPERTY_KEYS = [
-  "type",
-  "status",
-  "priority",
-  "due",
-  "remind",
-  "recur",
-  "completed",
-  "snooze",
-] as const;
-export type PropertyKey = (typeof PROPERTY_KEYS)[number];
+export const PROPERTY_KEYS = NOTE_PROPERTY_KEYS;
+export type PropertyKey = NotePropertyKey;
+
+export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
+  todo: "To do",
+  doing: "In progress",
+  done: "Done",
+  canceled: "Canceled",
+};
+
+export const PRIORITY_LABELS: Record<Priority, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+};
 
 export type DueProperty = {
   value: string;
@@ -30,7 +60,7 @@ export type DueProperty = {
 };
 
 export type NoteProperties = {
-  kind: "note" | "task";
+  kind: NoteKind;
   status: TaskStatus | null;
   priority: Priority | null;
   due: DueProperty | null;
@@ -43,7 +73,7 @@ export type NoteProperties = {
 };
 
 export type NotePropertyPatch = {
-  kind?: "note" | "task" | null;
+  kind?: NoteKind | null;
   status?: TaskStatus | null;
   priority?: Priority | null;
   due?: DueProperty | string | null;
@@ -155,8 +185,8 @@ export function readNoteProperties(tags: string[]): NoteProperties {
 
     switch (parsed.key) {
       case "type":
-        if (parsed.value === "task") result.kind = "task";
-        if (parsed.value === "note") result.kind = "note";
+        // Resolved after the loop so legacy mixed `type/*` tags use the
+        // registry's precedence instead of whichever tag happens to be last.
         break;
       case "status":
         if (hasOwn(TASK_STATUSES, parsed.value)) {
@@ -198,11 +228,20 @@ export function readNoteProperties(tags: string[]): NoteProperties {
     }
   }
 
+  result.kind = resolveNoteKind(tags);
   return result;
 }
 
+export function isNoteKind(tags: string[], kind: NoteKind) {
+  return resolveNoteKind(tags) === kind;
+}
+
 export function isTaskNote(tags: string[]) {
-  return readNoteProperties(tags).kind === "task";
+  return isNoteKind(tags, "task");
+}
+
+export function isReminderNote(tags: string[]) {
+  return isNoteKind(tags, "reminder");
 }
 
 /**
@@ -211,6 +250,21 @@ export function isTaskNote(tags: string[]) {
  */
 export function isCompletedTask(properties: NoteProperties) {
   return properties.completedAt !== null || properties.status === "done";
+}
+
+/** Kind-neutral alias used by reminder forms and badges. */
+export function isCompletedNote(properties: NoteProperties) {
+  return isCompletedTask(properties);
+}
+
+/**
+ * Completion for non-task kinds ignores legacy task status tags. Only an
+ * explicit completion timestamp marks a reminder done.
+ */
+export function isNoteComplete(properties: NoteProperties) {
+  return properties.kind === "task"
+    ? isCompletedTask(properties)
+    : properties.completedAt !== null;
 }
 
 function propertyTag(key: PropertyKey, value: string | null) {
@@ -295,20 +349,66 @@ export function writePropertyTags(tags: string[], patch: NotePropertyPatch) {
   return result;
 }
 
-export function propertyTagsFromProperties(properties: NoteProperties) {
-  return writePropertyTags([], {
-    kind: properties.kind === "task" ? "task" : null,
-    status: properties.status,
-    priority: properties.priority,
-    due: properties.due,
-    remindAt: properties.remindAt,
-    recurrence: properties.recurrence,
-    completedAt: properties.completedAt,
-    snooze: properties.snooze,
+/**
+ * Kind-aware wrapper around `writePropertyTags`. It drops patch fields that
+ * the target kind does not own and can optionally strip disallowed legacy
+ * reserved tags when the user explicitly changes a note's kind.
+ */
+export function writeKindPropertyTags(
+  tags: string[],
+  patch: NotePropertyPatch,
+  kind: NoteKind = patch.kind ?? readNoteProperties(tags).kind,
+  options: { stripDisallowed?: boolean } = {},
+) {
+  const allowed = new Set(NOTE_KIND_PROPERTY_KEYS[kind]);
+  const scoped: NotePropertyPatch = {};
+
+  if ("kind" in patch) scoped.kind = patch.kind;
+  if ("status" in patch && allowed.has("status")) scoped.status = patch.status;
+  if ("priority" in patch && allowed.has("priority")) {
+    scoped.priority = patch.priority;
+  }
+  if ("due" in patch && allowed.has("due")) scoped.due = patch.due;
+  if ("remindAt" in patch && allowed.has("remind")) {
+    scoped.remindAt = patch.remindAt;
+  }
+  if ("recurrence" in patch && allowed.has("recur")) {
+    scoped.recurrence = patch.recurrence;
+  }
+  if ("completedAt" in patch && allowed.has("completed")) {
+    scoped.completedAt = patch.completedAt;
+  }
+  if ("snooze" in patch && allowed.has("snooze")) scoped.snooze = patch.snooze;
+
+  const next = writePropertyTags(tags, scoped);
+  const changedKind = "kind" in patch && patch.kind !== resolveNoteKind(tags);
+  if (!options.stripDisallowed && !changedKind) return next;
+
+  return next.filter((tag) => {
+    const parsed = parsePropertyTag(tag);
+    return !parsed || allowed.has(parsed.key);
   });
 }
 
-function localDateString(value: Date) {
+export function propertyTagsFromProperties(properties: NoteProperties) {
+  return writeKindPropertyTags(
+    [],
+    {
+      kind: properties.kind,
+      status: properties.status,
+      priority: properties.priority,
+      due: properties.due,
+      remindAt: properties.remindAt,
+      recurrence: properties.recurrence,
+      completedAt: properties.completedAt,
+      snooze: properties.snooze,
+    },
+    properties.kind,
+    { stripDisallowed: true },
+  );
+}
+
+export function localDateString(value: Date) {
   const year = value.getFullYear();
   const month = String(value.getMonth() + 1).padStart(2, "0");
   const day = String(value.getDate()).padStart(2, "0");
@@ -322,11 +422,86 @@ export function localDateTimeValue(value = new Date()) {
   return `${localDateString(value)}T${hours}:${minutes}`;
 }
 
-export function formatDueLabel(due: DueProperty | null) {
-  if (!due) return "";
-  const value = normalizeTemporalValue(due.value);
+export function formatTemporalLabel(value: string | null) {
   if (!value) return "";
-  return value.replace("T", " · ");
+  const normalized = normalizeTemporalValue(value);
+  return normalized ? normalized.replace("T", " · ") : "";
+}
+
+export function formatDueLabel(due: DueProperty | null) {
+  return due ? formatTemporalLabel(due.value) : "";
+}
+
+export function recurrenceLabel(value: Recurrence) {
+  const fixed = FIXED_RECURRENCES.find((item) => item === value);
+  if (fixed) {
+    return {
+      daily: "Daily",
+      weekly: "Weekly",
+      monthly: "Monthly",
+      yearly: "Yearly",
+    }[fixed];
+  }
+
+  const days = Number.parseInt(value, 10);
+  return `Every ${days} day${days === 1 ? "" : "s"}`;
+}
+
+export function snoozeLabel(value: SnoozeDuration) {
+  return {
+    "15m": "15 minutes",
+    "1h": "1 hour",
+    "1d": "1 day",
+  }[value];
+}
+
+/**
+ * Compact, human-readable metadata for list rows and command hints. Each note
+ * kind only summarizes the properties it owns, so legacy mixed tags never
+ * surface task or reminder UI on a plain note.
+ */
+export function notePropertySummary(tags: string[]) {
+  const properties = readNoteProperties(tags);
+  if (properties.kind === "note") return "";
+
+  const allowed = new Set(NOTE_KIND_PROPERTY_KEYS[properties.kind]);
+  const parts: string[] = [NOTE_KIND_LABELS[properties.kind]];
+
+  if (allowed.has("completed") && isNoteComplete(properties)) {
+    parts.push(properties.kind === "reminder" ? "Done" : "Completed");
+  } else if (allowed.has("status") && properties.status) {
+    parts.push(TASK_STATUS_LABELS[properties.status]);
+  }
+  if (allowed.has("priority") && properties.priority) {
+    parts.push(`${PRIORITY_LABELS[properties.priority]} priority`);
+  }
+  if (allowed.has("due") && properties.due) {
+    parts.push(`Due ${formatDueLabel(properties.due)}`);
+  }
+  if (allowed.has("remind") && properties.remindAt) {
+    const value =
+      properties.kind === "reminder"
+        ? (effectiveRemindAt(properties) ?? properties.remindAt)
+        : properties.remindAt;
+    parts.push(
+      properties.kind === "reminder"
+        ? formatTemporalLabel(value)
+        : `Reminder ${formatTemporalLabel(value)}`,
+    );
+  }
+  if (allowed.has("recur") && properties.recurrence) {
+    parts.push(`Repeats ${recurrenceLabel(properties.recurrence)}`);
+  }
+  if (allowed.has("snooze") && properties.snooze) {
+    parts.push(`Snoozed ${snoozeLabel(properties.snooze)}`);
+  }
+
+  return parts.join(" · ");
+}
+
+/** Backwards-compatible name used by task surfaces from Phase B. */
+export function taskPropertySummary(tags: string[]) {
+  return notePropertySummary(tags);
 }
 
 function dueDateValue(due: DueProperty) {
@@ -360,4 +535,153 @@ export function isDueToday(due: DueProperty | null, now = new Date()) {
   const parsed = dueDateValue(due);
   if (!parsed) return false;
   return parsed.day === localDateString(now);
+}
+
+const SNOOZE_MINUTES: Record<SnoozeDuration, number> = {
+  "15m": 15,
+  "1h": 60,
+  "1d": 24 * 60,
+};
+
+const REMINDER_SOON_WINDOW_MS = 60 * 60 * 1000;
+
+export type ReminderUrgency =
+  | "completed"
+  | "unscheduled"
+  | "overdue"
+  | "soon"
+  | "later";
+
+function temporalValueParts(value: string | null | undefined) {
+  const normalized = value ? normalizeTemporalValue(value) : null;
+  if (!normalized) return null;
+
+  const [day, time] = normalized.split("T");
+  if (!time) return { day, time: null as Date | null };
+
+  const [hours, minutes] = time.split(":").map(Number);
+  const [year, month, date] = day.split("-").map(Number);
+  return {
+    day,
+    time: new Date(year, month - 1, date, hours, minutes, 0, 0),
+  };
+}
+
+function isTemporalBefore(value: string, now: Date) {
+  const parsed = temporalValueParts(value);
+  if (!parsed) return false;
+  if (!parsed.time) return parsed.day < localDateString(now);
+  return parsed.time.getTime() < now.getTime();
+}
+
+/**
+ * Applies a snooze duration to the stored reminder time. All-day reminders
+ * only shift for whole-day snoozes, so a 15-minute snooze never turns a date
+ * into an odd early-morning timestamp.
+ */
+export function effectiveRemindAt(properties: NoteProperties) {
+  const base = properties.remindAt;
+  if (!base) return null;
+  const parsed = temporalValueParts(base);
+  if (!parsed) return null;
+  if (!properties.snooze) return base;
+
+  const minutes = SNOOZE_MINUTES[properties.snooze];
+  if (!parsed.time) {
+    const wholeDays = Math.floor(minutes / (24 * 60));
+    if (wholeDays === 0) return base;
+    const [year, month, day] = parsed.day.split("-").map(Number);
+    return localDateString(new Date(year, month - 1, day + wholeDays));
+  }
+
+  return localDateTimeValue(
+    new Date(parsed.time.getTime() + minutes * 60 * 1000),
+  );
+}
+
+export function isReminderOverdue(properties: NoteProperties, now = new Date()) {
+  if (isNoteComplete(properties)) return false;
+  const effective = effectiveRemindAt(properties);
+  return Boolean(effective && isTemporalBefore(effective, now));
+}
+
+export function isReminderDueSoon(
+  properties: NoteProperties,
+  now = new Date(),
+) {
+  if (isNoteComplete(properties) || isReminderOverdue(properties, now)) {
+    return false;
+  }
+  const effective = effectiveRemindAt(properties);
+  const parsed = temporalValueParts(effective);
+  if (!parsed) return false;
+  if (!parsed.time) return parsed.day === localDateString(now);
+  return parsed.time.getTime() <= now.getTime() + REMINDER_SOON_WINDOW_MS;
+}
+
+export function reminderUrgency(
+  properties: NoteProperties,
+  now = new Date(),
+): ReminderUrgency {
+  if (isNoteComplete(properties)) return "completed";
+  if (!properties.remindAt) return "unscheduled";
+  if (isReminderOverdue(properties, now)) return "overdue";
+  if (isReminderDueSoon(properties, now)) return "soon";
+  return "later";
+}
+
+function addRecurrenceInterval(value: string, recurrence: Recurrence) {
+  const parsed = temporalValueParts(value);
+  if (!parsed) return null;
+
+  const [year, month, day] = parsed.day.split("-").map(Number);
+  const date = parsed.time ?? new Date(year, month - 1, day, 12);
+  const originalDay = day;
+  const daysInMonth = () =>
+    new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+  const addDays = (days: number) => date.setDate(date.getDate() + days);
+
+  switch (recurrence) {
+    case "daily":
+      addDays(1);
+      break;
+    case "weekly":
+      addDays(7);
+      break;
+    case "monthly":
+      date.setDate(1);
+      date.setMonth(date.getMonth() + 1);
+      date.setDate(Math.min(originalDay, daysInMonth()));
+      break;
+    case "yearly":
+      date.setDate(1);
+      date.setFullYear(date.getFullYear() + 1);
+      date.setDate(Math.min(originalDay, daysInMonth()));
+      break;
+    default: {
+      const days = Number.parseInt(recurrence, 10);
+      if (!Number.isFinite(days) || days < 1) return null;
+      addDays(days);
+    }
+  }
+
+  return parsed.time ? localDateTimeValue(date) : localDateString(date);
+}
+
+/** Moves a repeating reminder to its next occurrence after `now`. */
+export function advanceRecurrence(properties: NoteProperties, now = new Date()) {
+  if (!properties.recurrence) return null;
+
+  const base = effectiveRemindAt(properties) ?? properties.remindAt;
+  if (!base) return null;
+
+  let candidate = addRecurrenceInterval(base, properties.recurrence);
+  for (
+    let attempts = 0;
+    candidate && isTemporalBefore(candidate, now) && attempts < 10_000;
+    attempts += 1
+  ) {
+    candidate = addRecurrenceInterval(candidate, properties.recurrence);
+  }
+  return candidate;
 }

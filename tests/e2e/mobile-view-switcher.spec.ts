@@ -61,7 +61,7 @@ test("view switcher fits a 320px phone", async ({ page }) => {
     };
   });
 
-  expect(state.bodyOverflow).toBe("");
+  expect(state.bodyOverflow).toBe("hidden");
   expect(state.rect).not.toBeNull();
   expect(state.viewport).not.toBeNull();
   expect(state.rect!.top).toBeGreaterThanOrEqual(state.viewport!.top - 1);
@@ -69,6 +69,10 @@ test("view switcher fits a 320px phone", async ({ page }) => {
   expect(state.rect!.left).toBeGreaterThanOrEqual(state.viewport!.left - 1);
   expect(state.rect!.right).toBeLessThanOrEqual(state.viewport!.right + 1);
   expect(state.scrollWidth).toBeLessThanOrEqual(state.clientWidth + 1);
+
+  await dialog.getByRole("button", { name: "Close views" }).tap();
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
 });
 
 test("view switcher follows a shrunk visual viewport", async ({

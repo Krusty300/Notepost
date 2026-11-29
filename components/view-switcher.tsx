@@ -4,10 +4,8 @@ import {
   useCallback,
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
-  type CSSProperties,
   type FormEvent,
 } from "react";
 import { createPortal } from "react-dom";
@@ -18,6 +16,7 @@ import {
   CalendarDaysIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronUpIcon,
   Columns3Icon,
   ListIcon,
   ListTodoIcon,
@@ -29,11 +28,24 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Checkbox, CheckboxRow } from "@/components/ui/checkbox";
+import { Combobox } from "@/components/ui/combobox";
+import { DateRangeField } from "@/components/ui/date-time-field";
 import { Input } from "@/components/ui/input";
-import { useVisualViewport } from "@/lib/use-visual-viewport";
+import { ScrollSlider } from "@/components/ui/scroll-slider";
+import { hasOpenOverlay } from "@/lib/overlay-guards";
+import { useAnchoredPosition } from "@/lib/use-anchored-position";
+import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
+import { useFocusTrap } from "@/lib/use-focus-trap";
 import { cn } from "@/lib/utils";
 import { PRIORITIES, TASK_STATUSES } from "@/lib/note-properties";
 import {
+  BOARD_COLUMN_IDS,
+  BOARD_COLUMN_LABELS,
+  CARD_FIELDS,
+  CARD_FIELD_LABELS,
+  VIEW_DENSITIES,
+  VIEW_DENSITY_LABELS,
   VIEW_GROUPINGS,
   VIEW_GROUP_LABELS,
   VIEW_KIND_LABELS,
@@ -44,6 +56,9 @@ import {
   normalizeSavedViewName,
   readViewEventFilters,
   useWorkspaceView,
+  type BoardColumnId,
+  type CardField,
+  type ViewDensity,
   type ViewFilters,
   type ViewGrouping,
   type ViewKind,
@@ -53,12 +68,6 @@ import {
 type ViewSwitcherProps = {
   userId: string;
   className?: string;
-};
-
-type Position = {
-  top: number;
-  left: number;
-  width: number;
 };
 
 const VIEW_ICONS: Record<ViewKind, LucideIcon> = {
@@ -83,16 +92,20 @@ const PRIORITY_LABELS: Record<(typeof PRIORITIES)[number], string> = {
   high: "High",
 };
 
-const OVERLAY_SELECTOR = [
-  "[data-note-preview]",
-  "[data-note-card-actions]",
-  "[data-shortcuts-dialog]",
-  "[data-command-palette]",
-  "[data-tag-manager]",
-  "[data-note-history-dialog]",
-  "[data-note-editor][data-state='open']",
-  "[data-view-switcher-panel]",
-].join(", ");
+const GROUP_COMBOBOX_OPTIONS = VIEW_GROUPINGS.map((grouping) => ({
+  value: grouping,
+  label: VIEW_GROUP_LABELS[grouping],
+}));
+
+const SORT_COMBOBOX_OPTIONS = VIEW_SORTS.map((sort) => ({
+  value: sort,
+  label: VIEW_SORT_LABELS[sort],
+}));
+
+const DENSITY_COMBOBOX_OPTIONS = VIEW_DENSITIES.map((density) => ({
+  value: density,
+  label: VIEW_DENSITY_LABELS[density],
+}));
 
 const CHORD_TARGETS: Record<string, ViewKind> = {
   l: "list",
@@ -117,6 +130,7 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
   const {
     state,
     savedViews,
+    hydrated,
     setViewState,
     setKind,
     applySavedView,
@@ -126,7 +140,6 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
   } = useWorkspaceView(userId);
 
   const [open, setOpen] = useState(false);
-  const [position, setPosition] = useState<Position | null>(null);
   const [saveFormOpen, setSaveFormOpen] = useState(false);
   const [saveName, setSaveName] = useState("");
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -145,11 +158,20 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
   const panelId = useId();
   const groupSelectId = useId();
   const sortSelectId = useId();
+  const densitySelectId = useId();
   const queryInputId = useId();
-  const rangeFromId = useId();
-  const rangeToId = useId();
   const saveInputId = useId();
-  const viewport = useVisualViewport();
+
+  const { style } = useAnchoredPosition({
+    anchorRef: triggerRef,
+    panelRef,
+    active: open,
+    width: 336,
+    maxHeight: 10000,
+    align: "end",
+    offset: 8,
+  });
+  useBodyScrollLock(open);
 
   const updateFilters = useCallback(
     (updater: (filters: ViewFilters) => ViewFilters) => {
@@ -181,6 +203,59 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
     [updateFilters],
   );
 
+  const toggleCardField = useCallback(
+    (field: CardField) => {
+      setViewState((current) => ({
+        ...current,
+        cardFields: current.cardFields.includes(field)
+          ? current.cardFields.filter((item) => item !== field)
+          : CARD_FIELDS.filter(
+              (item) => item === field || current.cardFields.includes(item),
+            ),
+      }));
+    },
+    [setViewState],
+  );
+
+  const toggleBoardColumn = useCallback(
+    (id: BoardColumnId) => {
+      setViewState((current) => {
+        const columns = current.boardColumns.columns;
+        const enabled = columns.includes(id);
+        // A board must always leave at least one place for a card to land.
+        if (enabled && columns.length === 1) return current;
+        return {
+          ...current,
+          boardColumns: {
+            ...current.boardColumns,
+            columns: enabled
+              ? columns.filter((column) => column !== id)
+              : BOARD_COLUMN_IDS.filter(
+                  (column) => column === id || columns.includes(column),
+                ),
+          },
+        };
+      });
+    },
+    [setViewState],
+  );
+
+  const moveBoardColumn = useCallback(
+    (index: number, direction: -1 | 1) => {
+      setViewState((current) => {
+        const columns = [...current.boardColumns.columns];
+        const target = index + direction;
+        if (index < 0 || target < 0 || target >= columns.length) return current;
+        [columns[index], columns[target]] = [columns[target], columns[index]];
+        return {
+          ...current,
+          boardColumns: { ...current.boardColumns, columns },
+        };
+      });
+    },
+    [setViewState],
+  );
+
   const activeSavedView = savedViews.find(
     (view) => view.id === state.savedViewId,
   );
@@ -199,6 +274,13 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
       });
     }
   }, []);
+
+  useFocusTrap({
+    ref: panelRef,
+    active: open,
+    autoFocus: false,
+    onEscape: () => close(true),
+  });
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -267,86 +349,21 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
       if (!(target instanceof Node)) return;
       if (panelRef.current?.contains(target)) return;
       if (triggerRef.current?.contains(target)) return;
+      // Combobox panels are portaled outside the switcher dialog.
+      if (
+        target instanceof Element &&
+        target.closest("[data-combobox-panel], [data-combobox-trigger]")
+      ) {
+        return;
+      }
       close(false);
     };
 
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      close(true);
-    };
-
     document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [close, open]);
-
-  useLayoutEffect(() => {
-    if (!open || !triggerRef.current || !panelRef.current) return;
-
-    const updatePosition = () => {
-      const anchorRect = triggerRef.current?.getBoundingClientRect();
-      const panelRect = panelRef.current?.getBoundingClientRect();
-      if (!anchorRect || !panelRect) return;
-
-      const viewportWidth =
-        viewport.width || window.innerWidth || document.documentElement.clientWidth;
-      const viewportHeight =
-        viewport.height ||
-        window.innerHeight ||
-        document.documentElement.clientHeight;
-      const margin = 12;
-      const width = Math.min(
-        336,
-        Math.max(160, viewportWidth - margin * 2),
-      );
-      const maxHeight = Math.max(0, viewportHeight - margin * 2);
-      const panelHeight = Math.min(panelRect.height || 320, maxHeight);
-
-      let left = anchorRect.right - width;
-      left = Math.min(
-        Math.max(left, margin),
-        Math.max(margin, viewportWidth - width - margin),
-      );
-
-      let top = anchorRect.bottom + 8;
-      if (top + panelHeight > viewportHeight - margin) {
-        top = anchorRect.top - panelHeight - 8;
-      }
-      top = Math.min(
-        Math.max(top, margin),
-        Math.max(margin, viewportHeight - panelHeight - margin),
-      );
-
-      setPosition((current) => {
-        const next = {
-          top: viewport.offsetTop + top,
-          left: viewport.offsetLeft + left,
-          width,
-        };
-        if (
-          current &&
-          current.top === next.top &&
-          current.left === next.left &&
-          current.width === next.width
-        ) {
-          return current;
-        }
-        return next;
-      });
-    };
-
-    updatePosition();
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
-    return () => {
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
-    };
-  }, [open, viewport.height, viewport.offsetLeft, viewport.offsetTop, viewport.width]);
 
   useEffect(() => {
     if (!open || !panelRef.current) return;
@@ -371,7 +388,7 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
         event.altKey ||
         event.repeat ||
         isTypingTarget(event.target) ||
-        document.querySelector(OVERLAY_SELECTOR)
+        hasOpenOverlay(document)
       ) {
         return;
       }
@@ -441,18 +458,28 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
     setRenameError(null);
   }
 
-  const panelMaxHeight = Math.max(0, viewport.height - 24);
-  const panelStyle: CSSProperties = {
-    top: position?.top ?? 0,
-    left: position?.left ?? 0,
-    width: position?.width ?? Math.max(160, viewport.width - 24),
-    maxHeight: panelMaxHeight,
-    opacity: position ? 1 : 0,
-    pointerEvents: position ? "auto" : "none",
-  };
-
-  const selectClass =
-    "h-11 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  // Avoid showing the server's default "List" label while localStorage is
+  // still being read. Keep the same control footprint to prevent a jump.
+  if (!hydrated) {
+    return (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        data-view-switcher=""
+        aria-label="Change view"
+        disabled
+        className={cn(
+          "min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 disabled:opacity-100",
+          className,
+        )}
+      >
+        <Columns3Icon aria-hidden />
+        <span className="hidden sm:inline">Views</span>
+        <ChevronDownIcon className="hidden size-3 sm:block" aria-hidden />
+      </Button>
+    );
+  }
 
   return (
     <>
@@ -483,16 +510,18 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
       {open &&
         typeof document !== "undefined" &&
         createPortal(
-          <div
+          <ScrollSlider
+            as="div"
             ref={panelRef}
             id={panelId}
             role="dialog"
             aria-modal="false"
             aria-labelledby={headingId}
             data-view-switcher-panel=""
+            data-focus-trap=""
             tabIndex={-1}
             className="fixed z-[80] overflow-y-auto overscroll-contain rounded-2xl border border-border bg-popover p-3 text-popover-foreground shadow-2xl"
-            style={panelStyle}
+            style={style}
           >
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -575,8 +604,7 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
                     key={status}
                     className="flex min-h-11 items-center gap-2 rounded-lg border px-2 text-xs"
                   >
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       checked={state.filters.statuses.includes(status)}
                       onChange={() => toggleFilterValue("statuses", status)}
                       className="size-4 accent-[var(--primary)]"
@@ -597,8 +625,7 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
                     key={priority}
                     className="flex min-h-11 items-center gap-2 rounded-lg border px-2 text-xs"
                   >
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       checked={state.filters.priorities.includes(priority)}
                       onChange={() => toggleFilterValue("priorities", priority)}
                       className="size-4 accent-[var(--primary)]"
@@ -609,53 +636,15 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
               </div>
             </fieldset>
 
-            <div className="mt-3 border-t pt-3">
-              <p className="text-[11px] font-medium text-muted-foreground">
-                Due date range
-              </p>
-              <div className="mt-1 grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <label
-                    htmlFor={rangeFromId}
-                    className="text-[11px] text-muted-foreground"
-                  >
-                    From
-                  </label>
-                  <Input
-                    id={rangeFromId}
-                    type="date"
-                    value={state.filters.range?.from ?? ""}
-                    onChange={(event) =>
-                      updateRange(
-                        event.target.value,
-                        state.filters.range?.to ?? "",
-                      )
-                    }
-                    className="h-11 px-2"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label
-                    htmlFor={rangeToId}
-                    className="text-[11px] text-muted-foreground"
-                  >
-                    To
-                  </label>
-                  <Input
-                    id={rangeToId}
-                    type="date"
-                    value={state.filters.range?.to ?? ""}
-                    onChange={(event) =>
-                      updateRange(
-                        state.filters.range?.from ?? "",
-                        event.target.value,
-                      )
-                    }
-                    className="h-11 px-2"
-                  />
-                </div>
-              </div>
-            </div>
+            <DateRangeField
+              label="Due date range"
+              value={{
+                from: state.filters.range?.from ?? "",
+                to: state.filters.range?.to ?? "",
+              }}
+              onChange={({ from, to }) => updateRange(from, to)}
+              className="mt-3 border-t pt-3"
+            />
 
             <div className="mt-3 grid gap-3 border-t pt-3">
               <div className="space-y-1">
@@ -665,23 +654,20 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
                 >
                   Group by
                 </label>
-                <select
+                <Combobox
                   id={groupSelectId}
+                  label="Group by"
                   value={state.groupBy}
-                  onChange={(event) =>
+                  onValueChange={(value) =>
                     setViewState((current) => ({
                       ...current,
-                      groupBy: event.target.value as ViewGrouping,
+                      groupBy: value as ViewGrouping,
                     }))
                   }
-                  className={selectClass}
-                >
-                  {VIEW_GROUPINGS.map((grouping) => (
-                    <option key={grouping} value={grouping}>
-                      {VIEW_GROUP_LABELS[grouping]}
-                    </option>
-                  ))}
-                </select>
+                  options={GROUP_COMBOBOX_OPTIONS}
+                  className="rounded-lg"
+                  searchPlaceholder="Search grouping options"
+                />
               </div>
               <div className="space-y-1">
                 <label
@@ -690,45 +676,152 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
                 >
                   Sort
                 </label>
-                <select
+                <Combobox
                   id={sortSelectId}
+                  label="Sort"
                   value={state.sort}
-                  onChange={(event) =>
+                  onValueChange={(value) =>
                     setViewState((current) => ({
                       ...current,
-                      sort: event.target.value as ViewSort,
+                      sort: value as ViewSort,
                     }))
                   }
-                  className={selectClass}
-                >
-                  {VIEW_SORTS.map((sort) => (
-                    <option key={sort} value={sort}>
-                      {VIEW_SORT_LABELS[sort]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <label className="flex min-h-11 items-center gap-3 text-sm">
-                <input
-                  type="checkbox"
-                  checked={state.filters.includeCompleted}
-                  onChange={(event) =>
-                    setViewState((current) => ({
-                      ...current,
-                      filters: {
-                        ...current.filters,
-                        includeCompleted: event.target.checked,
-                      },
-                    }))
-                  }
-                  className="size-5 accent-[var(--primary)]"
+                  options={SORT_COMBOBOX_OPTIONS}
+                  className="rounded-lg"
+                  searchPlaceholder="Search sort options"
                 />
-                Include completed tasks
-              </label>
+              </div>
+              <CheckboxRow
+                label="Include completed tasks"
+                checked={state.filters.includeCompleted}
+                onChange={(event) =>
+                  setViewState((current) => ({
+                    ...current,
+                    filters: {
+                      ...current.filters,
+                      includeCompleted: event.target.checked,
+                    },
+                  }))
+                }
+                inputClassName="accent-[var(--primary)]"
+              />
               <p className="text-[11px] leading-snug text-muted-foreground">
-                Tasks, filters, and saved views are live in this browser. Board,
-                Calendar, and Table layouts arrive in a later phase.
+                Tasks, filters, saved views, Board, Calendar, and Table layouts
+                are live in this browser.
               </p>
+            </div>
+
+            <div className="mt-3 grid gap-3 border-t pt-3">
+              <div className="space-y-1">
+                <label
+                  htmlFor={densitySelectId}
+                  className="text-[11px] font-medium text-muted-foreground"
+                >
+                  Card density
+                </label>
+                <Combobox
+                  id={densitySelectId}
+                  label="Card density"
+                  value={state.density}
+                  onValueChange={(value) =>
+                    setViewState((current) => ({
+                      ...current,
+                      density: value as ViewDensity,
+                    }))
+                  }
+                  options={DENSITY_COMBOBOX_OPTIONS}
+                  className="rounded-lg"
+                  searchPlaceholder="Search density options"
+                />
+              </div>
+
+              <fieldset>
+                <legend className="text-[11px] font-medium text-muted-foreground">
+                  Card fields
+                </legend>
+                <div className="mt-1 grid gap-1">
+                  {CARD_FIELDS.map((field) => (
+                    <CheckboxRow
+                      key={field}
+                      label={CARD_FIELD_LABELS[field]}
+                      checked={state.cardFields.includes(field)}
+                      onChange={() => toggleCardField(field)}
+                      inputClassName="accent-[var(--primary)]"
+                    />
+                  ))}
+                </div>
+              </fieldset>
+
+              {state.kind === "board" ? (
+                <fieldset className="border-t pt-3">
+                  <legend className="text-[11px] font-medium text-muted-foreground">
+                    Board columns
+                  </legend>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    {BOARD_COLUMN_IDS.map((id) => (
+                      <label
+                        key={id}
+                        className="flex min-h-11 items-center gap-2 rounded-lg border px-2 text-xs"
+                      >
+                        <Checkbox
+                          checked={state.boardColumns.columns.includes(id)}
+                          onChange={() => toggleBoardColumn(id)}
+                          className="size-4 accent-[var(--primary)]"
+                        />
+                        {BOARD_COLUMN_LABELS[id]}
+                      </label>
+                    ))}
+                  </div>
+                  <ul className="mt-2 grid gap-1">
+                    {state.boardColumns.columns.map((id, index) => (
+                      <li
+                        key={id}
+                        className="flex items-center gap-1 rounded-lg border px-2 py-1 text-xs"
+                      >
+                        <span className="min-w-0 flex-1 truncate">
+                          {BOARD_COLUMN_LABELS[id]}
+                        </span>
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          aria-label={`Move ${BOARD_COLUMN_LABELS[id]} column up`}
+                          disabled={index === 0}
+                          onClick={() => moveBoardColumn(index, -1)}
+                          className="size-11 md:size-8"
+                        >
+                          <ChevronUpIcon className="size-4" aria-hidden />
+                        </Button>
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          aria-label={`Move ${BOARD_COLUMN_LABELS[id]} column down`}
+                          disabled={index === state.boardColumns.columns.length - 1}
+                          onClick={() => moveBoardColumn(index, 1)}
+                          className="size-11 md:size-8"
+                        >
+                          <ChevronDownIcon className="size-4" aria-hidden />
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                  <CheckboxRow
+                    label="Collapse empty columns"
+                    checked={state.boardColumns.collapseEmpty}
+                    onChange={(event) =>
+                      setViewState((current) => ({
+                        ...current,
+                        boardColumns: {
+                          ...current.boardColumns,
+                          collapseEmpty: event.target.checked,
+                        },
+                      }))
+                    }
+                    inputClassName="accent-[var(--primary)]"
+                  />
+                </fieldset>
+              ) : null}
             </div>
 
             <div className="mt-3 border-t pt-3">
@@ -896,7 +989,7 @@ export function ViewSwitcher({ userId, className }: ViewSwitcherProps) {
                 </ul>
               )}
             </div>
-          </div>,
+          </ScrollSlider>,
           document.body,
         )}
     </>

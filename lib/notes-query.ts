@@ -9,6 +9,7 @@ import {
   type NoteSort,
   type NotesPageResponse,
 } from "@/lib/notes-shared";
+import { isReservedPropertyTag } from "@/lib/note-properties";
 import { getNotebooks } from "@/lib/notebook-query";
 import { prisma } from "@/lib/prisma";
 import { queryLog } from "@/lib/query-timing";
@@ -43,6 +44,7 @@ type GetNotesPageOptions = {
 };
 
 const INVALID_CURSOR = "Invalid cursor";
+const NOTE_TAG_INDEX_LIMIT = 1_000;
 
 const orderBy: Record<NoteSort, Prisma.Sql> = {
   pinned: Prisma.sql`"pinned" DESC, "updatedAt" DESC, "id" DESC`,
@@ -218,10 +220,13 @@ export async function getNoteTags(userId: string): Promise<string[]> {
       WHERE "note"."userId" = ${userId}
         AND "note"."deletedAt" IS NULL
       ORDER BY "t"."tag" ASC
+      LIMIT ${NOTE_TAG_INDEX_LIMIT}
     `),
   );
 
-  return rows.map((row) => row.tag).filter(Boolean);
+  return rows
+    .map((row) => row.tag)
+    .filter((tag) => Boolean(tag) && !isReservedPropertyTag(tag));
 }
 
 export async function getTrashedNotes(

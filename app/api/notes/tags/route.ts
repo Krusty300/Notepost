@@ -2,16 +2,24 @@ import { NextResponse } from "next/server";
 
 import { getNoteTags } from "@/lib/notes-query";
 import type { TagEditResponse } from "@/lib/notes-shared";
-import { applyTagEdit, hasTag, sameTag } from "@/lib/tag-manager";
-import { prisma } from "@/lib/prisma";
-import { createRevision } from "@/lib/revisions";
 import { getCurrentUser } from "@/lib/session";
+import {
+  DuplicateTagError,
+  editTagByName,
+  MergeTargetNotFoundError,
+  ReservedTagError,
+  TagNotFoundError,
+} from "@/lib/tag-directory";
 import { tagEditSchema } from "@/lib/validations";
 
 function errorResponse(message: string, status: number) {
   return NextResponse.json({ error: message }, { status });
 }
 
+/**
+ * Name-based tag rename/merge kept for older clients. The management pages use
+ * `/api/tags` instead; both paths share the same directory mutation helpers.
+ */
 export async function POST(request: Request) {
   const user = await getCurrentUser();
 
@@ -28,52 +36,30 @@ export async function POST(request: Request) {
   }
 
   const { mode, source, target } = parsed.data;
-  const notes = await prisma.note.findMany({ where: { userId: user.id } });
 
-  if (!notes.some((note) => hasTag(note.tags, source))) {
-    return errorResponse("That tag does not exist.", 404);
-  }
-
-  const targetExists = notes.some((note) => hasTag(note.tags, target));
-  const isCaseOnlyRename = sameTag(source, target);
-
-  if (mode === "rename" && targetExists && !isCaseOnlyRename) {
-    return errorResponse(
-      "That tag already exists. Merge the tags instead.",
-      409,
-    );
-  }
-
-  if (mode === "merge" && !targetExists && !isCaseOnlyRename) {
-    return errorResponse("Merge into a tag that already exists.", 400);
-  }
-
-  const affected = notes.filter((note) => hasTag(note.tags, source));
-  let updated = 0;
-  let activeUpdated = 0;
-  let trashedUpdated = 0;
-
-  await prisma.$transaction(async (tx) => {
-    for (const note of affected) {
-      const tags = applyTagEdit(note.tags, source, target);
-
-      if (JSON.stringify(tags) === JSON.stringify(note.tags)) continue;
-
-      await createRevision(tx, note);
-      await tx.note.update({ where: { id: note.id }, data: { tags } });
-      updated += 1;
-
-      if (note.deletedAt) trashedUpdated += 1;
-      else activeUpdated += 1;
+  try {
+    const stats = await editTagByName(user.id, mode, source, target);
+    const response: TagEditResponse = {
+      tags: await getNoteTags(user.id),
+      ...stats,
+    };
+    return NextResponse.json(response);
+  } catch (error) {
+    if (error instanceof ReservedTagError) {
+      return errorResponse(error.message, 400);
     }
-  });
-
-  const response: TagEditResponse = {
-    tags: await getNoteTags(user.id),
-    updated,
-    activeUpdated,
-    trashedUpdated,
-  };
-
-  return NextResponse.json(response);
+    if (error instanceof MergeTargetNotFoundError) {
+      return errorResponse(error.message, 400);
+    }
+    if (error instanceof TagNotFoundError) {
+      return errorResponse("That tag does not exist.", 404);
+    }
+    if (error instanceof DuplicateTagError) {
+      return errorResponse(
+        "That tag already exists. Merge the tags instead.",
+        409,
+      );
+    }
+    throw error;
+  }
 }

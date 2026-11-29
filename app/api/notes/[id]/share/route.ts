@@ -14,6 +14,35 @@ type RouteContext = {
   params: Promise<{ id: string }>;
 };
 
+export async function GET(_request: Request, { params }: RouteContext) {
+  const user = await getCurrentUser();
+  if (!user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const { id } = await params;
+  const note = await prisma.note.findFirst({
+    where: { id, userId: user.id, deletedAt: null },
+    select: { id: true },
+  });
+  if (!note) {
+    return NextResponse.json({ error: "Note not found" }, { status: 404 });
+  }
+
+  const share = await prisma.noteShare.findFirst({
+    where: { noteId: id, userId: user.id },
+    select: { expiresAt: true },
+  });
+  const active = Boolean(
+    share && (!share.expiresAt || share.expiresAt > new Date()),
+  );
+
+  return NextResponse.json({
+    active,
+    expiresAt: active ? (share?.expiresAt?.toISOString() ?? null) : null,
+  });
+}
+
 export async function POST(request: Request, { params }: RouteContext) {
   const user = await getCurrentUser();
 

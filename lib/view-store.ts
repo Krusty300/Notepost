@@ -23,11 +23,64 @@ export const VIEW_SORTS = [
   "due",
   "priority",
   "status",
+  "notebook",
+  "tags",
 ] as const;
 export type ViewSort = (typeof VIEW_SORTS)[number];
 
 export const VIEW_GROUPINGS = ["status", "notebook", "priority", "none"] as const;
 export type ViewGrouping = (typeof VIEW_GROUPINGS)[number];
+
+export const VIEW_DENSITIES = ["comfortable", "dense"] as const;
+export type ViewDensity = (typeof VIEW_DENSITIES)[number];
+
+export const VIEW_DENSITY_LABELS: Record<ViewDensity, string> = {
+  comfortable: "Comfortable",
+  dense: "Dense",
+};
+
+export const CARD_FIELDS = [
+  "excerpt",
+  "notebook",
+  "tags",
+  "due",
+  "images",
+  "properties",
+  "metadata",
+] as const;
+export type CardField = (typeof CARD_FIELDS)[number];
+
+export const CARD_FIELD_LABELS: Record<CardField, string> = {
+  excerpt: "Excerpt",
+  notebook: "Notebook",
+  tags: "Tags",
+  due: "Due date",
+  images: "Images",
+  properties: "Property badges",
+  metadata: "Word count and updated date",
+};
+
+export const BOARD_COLUMN_IDS = [
+  "todo",
+  "doing",
+  "done",
+  "canceled",
+  "no-status",
+] as const;
+export type BoardColumnId = (typeof BOARD_COLUMN_IDS)[number];
+
+export const BOARD_COLUMN_LABELS: Record<BoardColumnId, string> = {
+  todo: "To do",
+  doing: "In progress",
+  done: "Done",
+  canceled: "Canceled",
+  "no-status": "No status",
+};
+
+export type BoardColumnConfig = {
+  columns: BoardColumnId[];
+  collapseEmpty: boolean;
+};
 
 export const VIEW_KIND_LABELS: Record<ViewKind, string> = {
   list: "List",
@@ -46,6 +99,8 @@ export const VIEW_SORT_LABELS: Record<ViewSort, string> = {
   due: "Due date",
   priority: "Priority",
   status: "Status",
+  notebook: "Notebook",
+  tags: "Tags",
 };
 
 export const VIEW_GROUP_LABELS: Record<ViewGrouping, string> = {
@@ -72,6 +127,9 @@ export type ViewState = {
   filters: ViewFilters;
   sort: ViewSort;
   groupBy: ViewGrouping;
+  density: ViewDensity;
+  cardFields: CardField[];
+  boardColumns: BoardColumnConfig;
   savedViewId: string | null;
 };
 
@@ -111,6 +169,30 @@ const viewFiltersSchema = z.object({
   includeCompleted: z.boolean(),
 });
 
+export function createDefaultBoardColumns(): BoardColumnConfig {
+  return { columns: [...BOARD_COLUMN_IDS], collapseEmpty: false };
+}
+
+export function createDefaultCardFields(): CardField[] {
+  return [...CARD_FIELDS];
+}
+
+const cardFieldsSchema = z
+  .array(z.enum(CARD_FIELDS))
+  .default(createDefaultCardFields)
+  .transform((fields) => Array.from(new Set(fields)));
+
+const boardColumnConfigSchema = z
+  .object({
+    columns: z
+      .array(z.enum(BOARD_COLUMN_IDS))
+      .default(() => [...BOARD_COLUMN_IDS])
+      .transform((columns) => Array.from(new Set(columns)))
+      .refine((columns) => columns.length > 0),
+    collapseEmpty: z.boolean().default(false),
+  })
+  .default(createDefaultBoardColumns);
+
 const viewStateSchema = z.object({
   version: z.literal(1),
   kind: viewKindSchema,
@@ -118,6 +200,9 @@ const viewStateSchema = z.object({
   filters: viewFiltersSchema,
   sort: viewSortSchema,
   groupBy: viewGroupingSchema,
+  density: z.enum(VIEW_DENSITIES).default("comfortable"),
+  cardFields: cardFieldsSchema,
+  boardColumns: boardColumnConfigSchema,
   savedViewId: z.string().nullable(),
 });
 
@@ -149,6 +234,9 @@ export function createDefaultViewState(
     },
     sort: "pinned",
     groupBy: "status",
+    density: "comfortable",
+    cardFields: createDefaultCardFields(),
+    boardColumns: createDefaultBoardColumns(),
     savedViewId: null,
   };
 }
@@ -162,6 +250,21 @@ const SERVER_SNAPSHOT: WorkspaceViewSnapshot = {
 
 function getServerSnapshot() {
   return SERVER_SNAPSHOT;
+}
+
+// The server snapshot is always the default (list) view because preferences
+// live in localStorage. View-dependent UI waits for this client-only snapshot
+// before painting so a refresh never flashes the wrong view first.
+function subscribeToHydration() {
+  return () => {};
+}
+
+function getHydrationSnapshot() {
+  return true;
+}
+
+function getServerHydrationSnapshot() {
+  return false;
 }
 
 export function parseViewState(value: unknown): ViewState | null {
@@ -210,12 +313,35 @@ function readJson(key: string): unknown {
   }
 }
 
-function writeJson(key: string, value: unknown) {
+function readRaw(key: string): string | null {
   try {
-    getStorage()?.setItem(key, JSON.stringify(value));
+    return getStorage()?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeRaw(key: string, value: string | null) {
+  try {
+    const storage = getStorage();
+    if (!storage) return false;
+    if (value === null) storage.removeItem(key);
+    else storage.setItem(key, value);
+    return true;
   } catch {
     // Storage can be unavailable in private browsing or quota-limited.
+    return false;
   }
+}
+
+function writeJson(key: string, value: unknown) {
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(value);
+  } catch {
+    return false;
+  }
+  return writeRaw(key, serialized);
 }
 
 const snapshotCache = new Map<string, WorkspaceViewSnapshot>();
@@ -247,10 +373,22 @@ function commitWorkspace(
   state: ViewState,
   savedViews: SavedView[],
 ) {
+  const stateKey = viewStateStorageKey(userId);
+  const savedViewsKey = savedViewsStorageKey(userId);
+  const previousState = readRaw(stateKey);
+
+  if (!writeJson(stateKey, state)) return false;
+
+  if (!writeJson(savedViewsKey, savedViews)) {
+    // Keep localStorage internally consistent; the in-memory cache must not
+    // claim a state that failed to persist.
+    writeRaw(stateKey, previousState);
+    return false;
+  }
+
   snapshotCache.set(userId, { state, savedViews });
-  writeJson(viewStateStorageKey(userId), state);
-  writeJson(savedViewsStorageKey(userId), savedViews);
   notifyViewsChanged();
+  return true;
 }
 
 function subscribeToWorkspaceViews(
@@ -290,13 +428,21 @@ export function readSavedViews(userId: string) {
 
 export function writeViewState(userId: string, state: ViewState) {
   const parsed = parseViewState(state);
-  if (!parsed) return;
+  if (!parsed) return false;
 
-  commitWorkspace(userId, parsed, getCachedSnapshot(userId).savedViews);
+  return commitWorkspace(
+    userId,
+    parsed,
+    getCachedSnapshot(userId).savedViews,
+  );
 }
 
 export function writeSavedViews(userId: string, savedViews: SavedView[]) {
-  commitWorkspace(userId, getCachedSnapshot(userId).state, parseSavedViews(savedViews));
+  return commitWorkspace(
+    userId,
+    getCachedSnapshot(userId).state,
+    parseSavedViews(savedViews),
+  );
 }
 
 function createSavedViewId() {
@@ -333,6 +479,8 @@ export function readViewEventFilters(event: Event): ViewFilters | null {
 export type WorkspaceView = {
   state: ViewState;
   savedViews: SavedView[];
+  /** False during SSR/hydration while the stored view is still unavailable. */
+  hydrated: boolean;
   setViewState: (
     next: ViewState | ((current: ViewState) => ViewState),
   ) => void;
@@ -359,6 +507,11 @@ export function useWorkspaceView(userId: string): WorkspaceView {
     subscribe,
     getSnapshot,
     getServerSnapshot,
+  );
+  const hydrated = useSyncExternalStore(
+    subscribeToHydration,
+    getHydrationSnapshot,
+    getServerHydrationSnapshot,
   );
 
   const setViewState = useCallback<WorkspaceView["setViewState"]>(
@@ -436,11 +589,15 @@ export function useWorkspaceView(userId: string): WorkspaceView {
         updatedAt: now,
       };
 
-      commitWorkspace(
-        userId,
-        { ...nextState, savedViewId: view.id },
-        [view, ...existing],
-      );
+      if (
+        !commitWorkspace(
+          userId,
+          { ...nextState, savedViewId: view.id },
+          [view, ...existing],
+        )
+      ) {
+        return null;
+      }
       return view;
     },
     [userId],
@@ -460,8 +617,7 @@ export function useWorkspaceView(userId: string): WorkspaceView {
           ? { ...view, name: normalized, updatedAt: new Date().toISOString() }
           : view,
       );
-      commitWorkspace(userId, readViewState(userId), next);
-      return true;
+      return commitWorkspace(userId, readViewState(userId), next);
     },
     [userId],
   );
@@ -484,6 +640,7 @@ export function useWorkspaceView(userId: string): WorkspaceView {
   return {
     state: snapshot.state,
     savedViews: snapshot.savedViews,
+    hydrated,
     setViewState,
     setKind,
     setDefaultView,

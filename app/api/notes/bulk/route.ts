@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import type { Note as PrismaNote } from "@/generated/prisma/client";
+import { NOTE_KINDS, writeKindPropertyTags } from "@/lib/note-properties";
 import {
   getNotebooks,
   NotebookNotFoundError,
@@ -24,6 +25,7 @@ const bulkNotesSchema = z
     ids: z.array(z.string().min(1)).min(1).max(200),
     action: z.enum([...BULK_ACTIONS]),
     tag: z.string().trim().min(1).max(30).optional(),
+    kind: z.enum([...NOTE_KINDS]).optional(),
     notebookId: z.string().trim().min(1).max(100).nullable().optional(),
   })
   .refine(
@@ -32,6 +34,10 @@ const bulkNotesSchema = z
         ? true
         : Boolean(value.tag),
     { message: "A tag is required for tag actions", path: ["tag"] },
+  )
+  .refine(
+    (value) => value.action !== "setKind" || Boolean(value.kind),
+    { message: "A kind is required for kind changes", path: ["kind"] },
   )
   .refine(
     (value) =>
@@ -104,6 +110,33 @@ export async function POST(request: Request) {
 
     updatedNotes = await prisma.note.findMany({
       where: { id: { in: ids }, userId: user.id, deletedAt: null },
+    });
+  } else if (action === "setKind") {
+    const kind = parsed.data.kind!;
+    updatedNotes = await prisma.$transaction(async (tx) => {
+      const updates: PrismaNote[] = [];
+
+      for (const note of notes) {
+        const tags = writeKindPropertyTags(
+          note.tags,
+          { kind },
+          kind,
+          { stripDisallowed: true },
+        );
+
+        if (hasMeaningfulUpdate(note, { tags })) {
+          await createRevision(tx, note);
+        }
+
+        updates.push(
+          await tx.note.update({
+            where: { id: note.id },
+            data: { tags },
+          }),
+        );
+      }
+
+      return updates;
     });
   } else if (tag) {
     updatedNotes = await prisma.$transaction(async (tx) => {

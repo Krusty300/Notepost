@@ -1,6 +1,12 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
-import { createNote, waitForNotesGrid } from "./helpers";
+import {
+  chooseComboboxOption,
+  createNote,
+  openFilterMenu,
+  openNotesMenu,
+  waitForNotesGrid,
+} from "./helpers";
 
 type TaggedNote = {
   id: string;
@@ -13,7 +19,7 @@ async function getNote(request: APIRequestContext, id: string) {
   return (await response.json()) as TaggedNote;
 }
 
-test("tag manager renames and merges tags with revision snapshots", async ({
+test("tags page renames and merges tags with revision snapshots", async ({
   page,
 }) => {
   const stamp = String(Date.now());
@@ -49,14 +55,17 @@ test("tag manager renames and merges tags with revision snapshots", async ({
   await page.goto("/notes");
   await waitForNotesGrid(page);
 
-  await page.getByRole("button", { name: "Manage tags" }).click();
-  const dialog = page.getByRole("dialog", { name: "Manage tags" });
-  await expect(dialog).toBeVisible();
+  const menu = await openNotesMenu(page);
+  await menu.getByRole("link", { name: "Manage tags" }).click();
+  await expect(page).toHaveURL(/\/notes\/tags$/);
+  await expect(page.getByRole("heading", { name: "Manage tags" })).toBeVisible();
 
-  await dialog.getByLabel("Tag to change").selectOption({ label: `#${source}` });
-  await dialog.getByLabel("New name").fill(renamed);
-  await dialog.getByRole("button", { name: "Rename tag" }).click();
-  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: `Edit tag ${source}` }).click();
+  const editDialog = page.getByRole("dialog", { name: "Edit tag" });
+  await expect(editDialog).toBeVisible();
+  await editDialog.getByLabel("Tag name").fill(renamed);
+  await editDialog.getByRole("button", { name: "Save tag" }).click();
+  await expect(editDialog).toHaveCount(0);
 
   await expect
     .poll(async () => {
@@ -72,8 +81,12 @@ test("tag manager renames and merges tags with revision snapshots", async ({
     })
     .toBe(true);
   expect((await getNote(page.request, first.id)).tags).toContain(unrelated);
+
+  await page.goto("/notes");
+  await waitForNotesGrid(page);
+  const filterMenu = await openFilterMenu(page);
   await expect(
-    page.getByRole("button", { name: `Filter by tag ${renamed}` }),
+    filterMenu.getByRole("button", { name: `Filter by tag ${renamed}` }),
   ).toBeVisible();
 
   const historyResponse = await page.request.get(
@@ -87,16 +100,17 @@ test("tag manager renames and merges tags with revision snapshots", async ({
     history.revisions.some((revision) => revision.tags.includes(source)),
   ).toBe(true);
 
-  await page.getByRole("button", { name: "Manage tags" }).click();
-  await dialog.getByLabel("Tag to change").selectOption({
-    label: `#${mergeSource}`,
-  });
-  await dialog.getByLabel("Merge into").check();
-  await dialog.getByLabel("Merge target").selectOption({
-    label: `#${mergeTarget}`,
-  });
-  await dialog.getByRole("button", { name: "Merge tags" }).click();
-  await expect(dialog).toHaveCount(0);
+  await page.goto("/notes/tags");
+  await page.getByRole("button", { name: `Merge tag ${mergeSource}` }).click();
+  const mergeDialog = page.getByRole("dialog", { name: "Merge tags" });
+  await expect(mergeDialog).toBeVisible();
+  await chooseComboboxOption(
+    page,
+    mergeDialog.getByLabel("Merge into"),
+    `#${mergeTarget}`,
+  );
+  await mergeDialog.getByRole("button", { name: "Merge tags" }).click();
+  await expect(mergeDialog).toHaveCount(0);
 
   await expect
     .poll(async () => {
@@ -115,7 +129,8 @@ test("command palette opens from the keyboard and supports arrow navigation", as
   await page.goto("/notes");
   await waitForNotesGrid(page);
 
-  const trigger = page.getByRole("button", { name: "Open command palette" });
+  const menu = await openNotesMenu(page);
+  const trigger = menu.getByRole("button", { name: "Open command palette" });
   await trigger.focus();
   await page.keyboard.press("Enter");
 
@@ -133,7 +148,7 @@ test("command palette opens from the keyboard and supports arrow navigation", as
 
   await page.keyboard.press("Escape");
   await expect(palette).toHaveCount(0);
-  await expect(trigger).toBeFocused();
+  await expect(page.getByRole("button", { name: "More actions" })).toBeFocused();
 });
 
 test("command palette searches notes and opens the selected note", async ({
@@ -176,9 +191,12 @@ test("note templates append to a draft and save with merged tags", async ({
   await editor.getByLabel("Title").fill(title);
   await editor.getByLabel("Content").fill("Existing notes");
   await editor.getByLabel("Tags").fill("#work, ideas");
-  await editor.getByLabel("Insert template").selectOption({
-    label: "Project brief",
-  });
+  await chooseComboboxOption(
+    page,
+    editor.getByLabel("Insert template"),
+    "Project brief",
+    { exact: false },
+  );
 
   await expect(editor.getByLabel("Title")).toHaveValue(title);
   await expect(editor.getByLabel("Content")).toHaveValue(/Existing notes/);

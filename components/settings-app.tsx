@@ -23,6 +23,7 @@ import { PasswordInput } from "@/components/auth/password-input";
 import { PasswordStrength } from "@/components/auth/password-strength";
 import { ViewSwitcher } from "@/components/view-switcher";
 import { Button } from "@/components/ui/button";
+import { Combobox } from "@/components/ui/combobox";
 import {
   Card,
   CardContent,
@@ -31,7 +32,10 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { FormStatus } from "@/components/ui/form-status";
 import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
+import { ScrollSlider } from "@/components/ui/scroll-slider";
 import { Separator } from "@/components/ui/separator";
 import {
   changePassword,
@@ -89,18 +93,9 @@ function StatusMessage({ status }: { status: Status | null }) {
   if (!status) return null;
 
   return (
-    <p
-      role={status.type === "error" ? "alert" : "status"}
-      aria-live={status.type === "error" ? "assertive" : "polite"}
-      className={cn(
-        "rounded-md px-3 py-2 text-xs",
-        status.type === "error"
-          ? "bg-destructive/10 text-destructive"
-          : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
-      )}
-    >
+    <FormStatus tone={status.type === "error" ? "error" : "success"}>
       {status.text}
-    </p>
+    </FormStatus>
   );
 }
 
@@ -1030,23 +1025,32 @@ export function SettingsApp({ user }: SettingsAppProps) {
           </CardHeader>
           <CardContent className="space-y-2">
             <Label htmlFor="default-view">Default view</Label>
-            <select
-              id="default-view"
-              value={workspaceView.state.defaultKind}
-              onChange={(event) =>
-                workspaceView.setDefaultView(
-                  event.target.value as (typeof workspaceView.state)["defaultKind"],
-                )
-              }
-              className="flex h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+            {workspaceView.hydrated ? (
+              <Combobox
+                id="default-view"
+                label="Default view"
+                aria-describedby="default-view-help"
+                options={VIEW_KINDS.map((kind) => ({
+                  value: kind,
+                  label: VIEW_KIND_LABELS[kind],
+                }))}
+                value={workspaceView.state.defaultKind}
+                onValueChange={(value) =>
+                  workspaceView.setDefaultView(
+                    value as (typeof workspaceView.state)["defaultKind"],
+                  )
+                }
+              />
+            ) : (
+              <div
+                aria-hidden
+                className="h-11 animate-pulse rounded-lg border bg-card/60"
+              />
+            )}
+            <p
+              id="default-view-help"
+              className="text-[11px] text-muted-foreground"
             >
-              {VIEW_KINDS.map((kind) => (
-                <option key={kind} value={kind}>
-                  {VIEW_KIND_LABELS[kind]}
-                </option>
-              ))}
-            </select>
-            <p className="text-[11px] text-muted-foreground">
               Views and saved layouts are stored in this browser.
             </p>
           </CardContent>
@@ -1233,17 +1237,17 @@ export function SettingsApp({ user }: SettingsAppProps) {
             <div className="space-y-3">
               <div className="space-y-1">
                 <Label htmlFor="import-mode">Import mode</Label>
-                <select
+                <Select
                   id="import-mode"
                   value={importMode}
                   onChange={(event) =>
                     setImportMode(event.target.value as "merge" | "replace")
                   }
-                  className="h-11 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  className="h-11 px-3"
                 >
                   <option value="merge">Add to existing notes</option>
                   <option value="replace">Replace all notes</option>
-                </select>
+                </Select>
                 {importMode === "replace" && (
                   <p className="flex items-center gap-1.5 text-xs text-destructive">
                     <AlertCircleIcon className="size-3.5" aria-hidden />
@@ -1391,7 +1395,11 @@ export function SettingsApp({ user }: SettingsAppProps) {
                       <p className="text-xs font-medium">
                         Matching titles ({importPreview.conflicts.length})
                       </p>
-                      <ul className="mt-1 max-h-28 space-y-1 overflow-y-auto text-xs text-muted-foreground">
+                      <ScrollSlider
+                        as="ul"
+                        size="sm"
+                        className="mt-1 max-h-28 space-y-1 overflow-y-auto text-xs text-muted-foreground"
+                      >
                         {importPreview.conflicts.slice(0, 12).map((conflict, index) => (
                           <li key={`${conflict.index}-${conflict.title}`}>
                             {index + 1}. {conflict.title || "Untitled note"}
@@ -1401,7 +1409,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                         {importPreview.conflicts.length > 12 && (
                           <li>…and {importPreview.conflicts.length - 12} more</li>
                         )}
-                      </ul>
+                      </ScrollSlider>
                     </div>
                   )}
 

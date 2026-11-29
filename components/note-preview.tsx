@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -13,9 +14,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
-import Link from "next/link";
 import {
-  BookOpenIcon,
   CalendarIcon,
   CheckIcon,
   ClockIcon,
@@ -24,34 +23,64 @@ import {
 } from "lucide-react";
 
 import { MarkdownPreview } from "@/components/markdown-preview";
+import { OpenNoteButton } from "@/components/open-note-button";
+import { TaskPropertyBadges } from "@/components/task-property-badges";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ScrollSlider } from "@/components/ui/scroll-slider";
 import {
   extractImageIds,
+  getImageAlt,
   imageUrl,
   stripImageReferences,
 } from "@/lib/images-shared";
+import { NOTE_KIND_LABELS } from "@/lib/note-kinds";
 import {
   countWords,
+  formatExactDate,
   formatRelativeDate,
   notePreviewHref,
   type Note,
 } from "@/lib/notes-shared";
+import {
+  effectiveRemindAt,
+  formatTemporalLabel,
+  readNoteProperties,
+  visibleTags,
+} from "@/lib/note-properties";
 import { cn } from "@/lib/utils";
+import { useAnchoredPosition } from "@/lib/use-anchored-position";
 import { useFocusTrap } from "@/lib/use-focus-trap";
-import { useVisualViewport } from "@/lib/use-visual-viewport";
 
 const PREVIEW_WIDTH = 352;
 const PREVIEW_MAX_HEIGHT = 560;
-const VIEWPORT_MARGIN = 12;
+const SCROLL_CLOSE_SETTLE_MS = 300;
+const OUTSIDE_FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(",");
 const EXCERPT_LENGTH = 700;
+const COMPACT_EXCERPT_LENGTH = 260;
 
-type Position = {
-  top: number;
-  left: number;
-  width: number;
-  maxHeight: number;
-};
+function noteKindContext(note: Note) {
+  const properties = readNoteProperties(note.tags);
+  const dateValue =
+    properties.kind === "reminder"
+      ? effectiveRemindAt(properties)
+      : (properties.due?.value ?? null);
+
+  return {
+    kind: properties.kind,
+    kindLabel: NOTE_KIND_LABELS[properties.kind],
+    contextLabel: dateValue
+      ? `${properties.kind === "reminder" ? "Remind" : "Due"} ${formatTemporalLabel(dateValue)}`
+      : null,
+  };
+}
 
 type NotePreviewPanelProps = {
   note: Note;
@@ -59,6 +88,9 @@ type NotePreviewPanelProps = {
   className?: string;
   style?: CSSProperties;
   role?: "dialog";
+  modal?: boolean;
+  compact?: boolean;
+  notebookName?: string | null;
   imageToken?: string | null;
   showFullLink?: boolean;
   showCopyLink?: boolean;
@@ -74,6 +106,9 @@ export function NotePreviewPanel({
   className,
   style,
   role,
+  modal = true,
+  compact = false,
+  notebookName,
   imageToken,
   showFullLink = true,
   showCopyLink = true,
@@ -98,12 +133,14 @@ export function NotePreviewPanel({
   const readableContent = imageIds
     .reduce((value, id) => stripImageReferences(value, id), note.content)
     .trim();
-  const excerpt = readableContent.slice(0, EXCERPT_LENGTH);
+  const excerptLimit = compact ? COMPACT_EXCERPT_LENGTH : EXCERPT_LENGTH;
+  const excerpt = readableContent.slice(0, excerptLimit);
   const truncated = readableContent.length > excerpt.length;
   const words = countWords(readableContent);
   const readingMinutes = Math.max(1, Math.ceil(words / 220));
-  const fullHref = `/notes/${note.id}`;
   const previewHref = notePreviewHref(note.id);
+  const displayTags = visibleTags(note.tags);
+  const context = noteKindContext(note);
 
   async function copyPreviewLink() {
     try {
@@ -122,9 +159,10 @@ export function NotePreviewPanel({
     <div
       ref={panelRef}
       role={role}
-      aria-modal={role === "dialog" ? true : undefined}
+      aria-modal={role === "dialog" ? modal : undefined}
       aria-labelledby={role === "dialog" ? resolvedHeadingId : undefined}
       data-note-preview=""
+      data-note-preview-variant={compact ? "calendar" : "default"}
       tabIndex={-1}
       className={cn(
         "flex flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-xl backdrop-blur-sm",
@@ -135,12 +173,12 @@ export function NotePreviewPanel({
       onPointerLeave={onPointerLeave}
       onFocusCapture={onFocusCapture}
     >
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <ScrollSlider className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {imageIds[0] && (
           <div className="relative aspect-[16/8] w-full overflow-hidden border-b bg-muted">
             <Image
               src={imageUrl(imageIds[0], imageToken)}
-              alt={`Image attached to ${note.title}`}
+              alt={getImageAlt(note.content, imageIds[0]) || `Image attached to ${note.title}`}
               fill
               loading="lazy"
               unoptimized
@@ -156,6 +194,24 @@ export function NotePreviewPanel({
         )}
 
         <div className="p-4">
+          {compact && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+              <span
+                data-note-preview-kind={context.kind}
+                className="rounded-full border border-border bg-muted px-2 py-0.5 font-medium text-foreground"
+              >
+                {context.kindLabel}
+              </span>
+              {context.contextLabel && (
+                <span data-note-preview-context="">{context.contextLabel}</span>
+              )}
+              {notebookName && (
+                <span className="min-w-0 truncate" title={notebookName}>
+                  · {notebookName}
+                </span>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-1.5">
             {note.pinned && (
               <Badge variant="secondary" className="rounded-full">
@@ -163,7 +219,8 @@ export function NotePreviewPanel({
                 Pinned
               </Badge>
             )}
-            {note.tags.slice(0, 4).map((tag) => (
+            <TaskPropertyBadges tags={note.tags} max={compact ? undefined : 3} />
+            {displayTags.slice(0, 4).map((tag) => (
               <Badge
                 key={tag}
                 variant="outline"
@@ -172,9 +229,9 @@ export function NotePreviewPanel({
                 #{tag}
               </Badge>
             ))}
-            {note.tags.length > 4 && (
+            {displayTags.length > 4 && (
               <span className="text-[11px] text-muted-foreground">
-                +{note.tags.length - 4}
+                +{displayTags.length - 4}
               </span>
             )}
           </div>
@@ -200,7 +257,7 @@ export function NotePreviewPanel({
               Created {formatRelativeDate(note.createdAt)}
               <span className="sr-only">
                 {" "}
-                ({new Date(note.createdAt).toLocaleString()})
+                ({formatExactDate(note.createdAt)})
               </span>
             </span>
             <span
@@ -212,7 +269,7 @@ export function NotePreviewPanel({
               Updated {formatRelativeDate(note.updatedAt)}
               <span className="sr-only">
                 {" "}
-                ({new Date(note.updatedAt).toLocaleString()})
+                ({formatExactDate(note.updatedAt)})
               </span>
             </span>
           </div>
@@ -239,18 +296,11 @@ export function NotePreviewPanel({
             </p>
           )}
         </div>
-      </div>
+      </ScrollSlider>
 
       {(showFullLink || showCopyLink) && (
         <div className="flex shrink-0 items-center gap-2 border-t bg-popover/95 px-4 py-3">
-          {showFullLink && (
-            <Button asChild size="sm" className="flex-1">
-              <Link href={fullHref}>
-                <BookOpenIcon className="size-3.5" aria-hidden />
-                Open full note
-              </Link>
-            </Button>
-          )}
+          {showFullLink && <OpenNoteButton noteId={note.id} />}
           {showCopyLink && (
             <>
               <Button
@@ -286,6 +336,9 @@ type NotePreviewProps = {
   onCancelClose: () => void;
   onReturnFocus: () => void;
   autoFocus?: boolean;
+  variant?: "default" | "calendar";
+  trapFocus?: boolean;
+  notebookName?: string | null;
 };
 
 export function NotePreview({
@@ -295,11 +348,28 @@ export function NotePreview({
   onCancelClose,
   onReturnFocus,
   autoFocus = false,
+  variant = "default",
+  trapFocus = true,
+  notebookName,
 }: NotePreviewProps) {
   const headingId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState<Position | null>(null);
-  const viewport = useVisualViewport();
+  const anchorRef = useMemo(() => ({ current: anchor }), [anchor]);
+  const scrollCloseReadyRef = useRef(false);
+  const { style, ready } = useAnchoredPosition({
+    anchorRef,
+    anchorKey: anchor,
+    panelRef,
+    active: true,
+    width: PREVIEW_WIDTH,
+    maxHeight: PREVIEW_MAX_HEIGHT,
+    align: "end",
+    offset: 8,
+    margin: 12,
+    placement: "right",
+    // Hover previews close when the page scrolls instead of following it.
+    followScroll: false,
+  });
 
   const closeAndReturnFocus = useCallback(() => {
     onClose();
@@ -308,55 +378,35 @@ export function NotePreview({
 
   useFocusTrap({
     ref: panelRef,
-    active: true,
+    active: trapFocus,
     autoFocus,
     onEscape: closeAndReturnFocus,
   });
 
   useEffect(() => {
-    if (!anchor || !panelRef.current) return;
+    if (trapFocus) return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      onClose();
+    };
+    document.addEventListener("keydown", handleEscape);
+    return () => document.removeEventListener("keydown", handleEscape);
+  }, [trapFocus, onClose]);
 
-    const anchorRect = anchor.getBoundingClientRect();
-    const panelRect = panelRef.current.getBoundingClientRect();
-    const viewportWidth = viewport.width || document.documentElement.clientWidth;
-    const viewportHeight =
-      viewport.height || document.documentElement.clientHeight;
-    const width = Math.min(PREVIEW_WIDTH, Math.max(180, viewportWidth - 24));
-    const maxHeight = Math.max(240, Math.min(PREVIEW_MAX_HEIGHT, viewportHeight - 24));
-
-    let left = anchorRect.right + VIEWPORT_MARGIN;
-    if (left + width > viewportWidth - VIEWPORT_MARGIN) {
-      left = anchorRect.left - width - VIEWPORT_MARGIN;
-    }
-    if (left < VIEWPORT_MARGIN) {
-      left = Math.min(
-        Math.max(anchorRect.left, VIEWPORT_MARGIN),
-        Math.max(VIEWPORT_MARGIN, viewportWidth - width - VIEWPORT_MARGIN),
-      );
-    }
-
-    let top = anchorRect.top - 8;
-    if (top + panelRect.height > viewportHeight - VIEWPORT_MARGIN) {
-      top = anchorRect.bottom - panelRect.height;
-    }
-    top = Math.min(
-      Math.max(top, VIEWPORT_MARGIN),
-      Math.max(
-        VIEWPORT_MARGIN,
-        viewportHeight - Math.min(panelRect.height, maxHeight) - VIEWPORT_MARGIN,
-      ),
-    );
-
-    setPosition({
-      top: viewport.offsetTop + top,
-      left: viewport.offsetLeft + left,
-      width,
-      maxHeight,
-    });
-  }, [anchor, note, viewport]);
+  useEffect(() => {
+    // Focusing an off-screen title link can scroll the page while the preview
+    // is opening. Ignore that first burst so keyboard focus keeps the card.
+    scrollCloseReadyRef.current = false;
+    const timer = setTimeout(() => {
+      scrollCloseReadyRef.current = true;
+    }, SCROLL_CLOSE_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [anchor, note]);
 
   useEffect(() => {
     const handleScroll = (event: Event) => {
+      if (!scrollCloseReadyRef.current) return;
       const target = event.target;
       if (target instanceof Node && panelRef.current?.contains(target)) return;
       onClose();
@@ -369,6 +419,36 @@ export function NotePreview({
     };
   }, [onClose]);
 
+  useEffect(() => {
+    if (!trapFocus) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (
+        anchor?.contains(target) ||
+        panelRef.current?.contains(target)
+      ) {
+        return;
+      }
+      const focusableTarget =
+        target instanceof Element && target.closest(OUTSIDE_FOCUSABLE_SELECTOR);
+      if (focusableTarget) {
+        // Let the clicked control take focus naturally.
+        onClose();
+        return;
+      }
+      // Keep the anchor focused when clicking non-focusable page content.
+      event.preventDefault();
+      closeAndReturnFocus();
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown, true);
+    };
+  }, [anchor, closeAndReturnFocus, onClose, trapFocus]);
+
   if (typeof document === "undefined") return null;
 
   return createPortal(
@@ -377,14 +457,14 @@ export function NotePreview({
       note={note}
       headingId={headingId}
       role="dialog"
+      modal={trapFocus}
+      compact={variant === "calendar"}
+      notebookName={notebookName}
       className="note-preview-enter fixed z-[80]"
       style={{
+        ...style,
         position: "fixed",
-        top: position?.top ?? 0,
-        left: position?.left ?? 0,
-        width: position?.width ?? PREVIEW_WIDTH,
-        maxHeight: position?.maxHeight ?? PREVIEW_MAX_HEIGHT,
-        visibility: position ? "visible" : "hidden",
+        visibility: ready ? "visible" : "hidden",
       }}
       onPointerEnter={(event) => {
         if (event.pointerType === "mouse") onCancelClose();

@@ -1,6 +1,7 @@
 import {
   expect,
   type APIRequestContext,
+  type Locator,
   type Page,
 } from "@playwright/test";
 
@@ -80,4 +81,100 @@ export async function waitForNotesGrid(page: Page) {
   await expect(page.locator("[data-index]").first()).toBeVisible({
     timeout: 10_000,
   });
+}
+
+/** Select an option from the shared searchable Combobox component. */
+export async function chooseComboboxOption(
+  page: Page,
+  trigger: Locator,
+  optionName: string,
+  options: { exact?: boolean } = {},
+) {
+  await trigger.click();
+  await page
+    .locator("[data-combobox-panel]")
+    .getByRole("option", { name: optionName, exact: options.exact ?? true })
+    .click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+}
+
+/** Open the shared header actions popover. */
+export async function openNotesMenu(page: Page) {
+  await page.getByRole("button", { name: "More actions" }).click();
+  const menu = page.getByRole("dialog", { name: "More actions" });
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+/** Open the scrollable filter menu on the notes page. */
+export async function openFilterMenu(page: Page) {
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  const menu = page.getByRole("dialog", { name: "Filter notes" });
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+/** Open the note detail actions menu. */
+export async function openNoteActions(page: Page) {
+  await page.getByRole("button", { name: "Actions", exact: true }).click();
+  const menu = page.getByRole("dialog", { name: "Note actions" });
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+/** Open Properties from the note detail actions menu. */
+export async function openNoteProperties(page: Page) {
+  const menu = await openNoteActions(page);
+  await menu.getByRole("button", { name: /^Properties\b/ }).click();
+  const panel = page.locator("[data-note-properties]");
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+/** Pick a calendar day in a shared DateField, using the visible grid. */
+export async function chooseCalendarDate(
+  page: Page,
+  trigger: Locator,
+  date: string,
+  options: { expectTriggerAfter?: boolean } = {},
+) {
+  await trigger.click();
+  const panel = page.locator('[data-calendar-panel][data-calendar-mode="date"]');
+  await expect(panel).toBeVisible();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  expect(match, `invalid date ${date}`).toBeTruthy();
+  const target = new Date(
+    Number(match![1]),
+    Number(match![2]) - 1,
+    Number(match![3]),
+  );
+  const name = new Intl.DateTimeFormat("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  }).format(target);
+  await panel.getByRole("button", { name, exact: true }).click();
+  await expect(panel).toHaveCount(0);
+  if (options.expectTriggerAfter !== false) {
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  }
+}
+
+/** Pick a clock time in a shared TimeField. */
+export async function chooseCalendarTime(
+  page: Page,
+  trigger: Locator,
+  time: string,
+) {
+  await trigger.click();
+  const panel = page.locator('[data-calendar-panel][data-calendar-mode="time"]');
+  await expect(panel).toBeVisible();
+  const match = /^(\d{2}):(\d{2})$/.exec(time);
+  expect(match, `invalid time ${time}`).toBeTruthy();
+  await panel.getByLabel("Hour").selectOption(match![1]);
+  await panel.getByLabel("Minute").selectOption(match![2]);
+  await panel.getByRole("button", { name: "Done" }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
 }

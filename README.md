@@ -16,12 +16,15 @@ A free, full-stack notes app built with:
 - Title-anchored hover/focus preview popovers that extend the same card anatomy with richer metadata, an image cover, Markdown excerpt, and an **Open full note** link
 - Tokenized public share links with optional expiry, rotation, and revocation from the note detail page
 - Public `/notes/:id/preview?token=...` page with token-scoped image access; the same route stays owner-only when opened without a token
-- Dedicated note detail view with rendered Markdown, pin/edit/preview/share/copy/download actions, trash confirmation, and version history
+- Dedicated note detail view with rendered Markdown, pin/edit/preview/share/copy/download actions, trash confirmation, and version history; clicking a note in `/notes` opens a URL-backed side panel while the workspace stays mounted, while hard loads and deep links render the full page
 - Trash/recently-deleted notes with restore, permanent delete, and empty-trash actions; trashed notes keep their images available
 - Note revision history for meaningful edits, with Markdown previews, 30-version/30-day retention, and reversible restores
 - Pin notes, comma-separated tags, server-side search, sorting, and cursor pagination
-- Tag manager that renames or merges tags across active and trashed notes, with a revision snapshot before each change
-- `Ctrl/Cmd + K` command palette for actions, filters, tags, templates, and note search
+- First-class note kinds (`note`, `task`, `reminder`) with a Kind picker in the editor, kind-specific property forms and badges, a Reminders view, kind-aware views/filters, and bulk kind conversion; reserved property tags stay hidden from ordinary tag chips, badges, and filters
+- Reminder agenda with overdue/due-soon urgency, snooze durations that shift the effective reminder time, chronological day groups, and repeat completion that advances to the next occurrence
+- Six workspace views backed by shared filters and sort — List, status Board, month Calendar, dense Table, Tasks, and Reminders — with configurable grouping, density, card fields, keyboard `V` chords, and up to 50 per-user saved views
+- Tag and notebook managers at `/notes/tags` and `/notes/notebooks`: tag rename/merge updates active and trashed notes with a revision snapshot, and notebook deletion keeps notes by moving them to Unorganized
+- `Ctrl/Cmd + K` command palette for actions, kind-specific quick drafts, filters, tags, templates, and note search
 - Built-in note templates, `/` slash commands, and a Markdown formatting toolbar in the editor
 - Row-virtualized notes grid with responsive 1/2/3/4 columns and lazy-loaded note, preview, and Markdown images
 - Optimistic create/update/pin/bulk/delete mutations with rollback and slow-mutation warnings
@@ -119,7 +122,7 @@ Open `http://localhost:3000`, register an account, and start writing notes.
 
 ## Testing
 
-Vitest covers validation defaults, tag normalization/merge helpers, template and slash-command helpers, backup parsing, image-reference helpers, import conflict resolution, NDJSON stream framing, and one-at-a-time streaming conflict resolution. Playwright covers pin/trash/undo/bulk flows, trash restore and permanent deletion, revision history, tag rename/merge, the command palette, templates, slash commands, inline formatting, orphan-image cleanup, import preview strategies, backups, cron authentication, user-scoped images, public share links, search filters, virtualized grid rendering, note-card spacing and preview continuity, image-card zone visibility with long content and multiple uploads, lazy cover images, streaming export/import, axe WCAG A/AA checks (including the new dialogs), keyboard focus behavior, mobile regressions (320px header overflow, one-column grid, 44px selection target, touch-visible image removal, safe-area dialogs, visual-viewport positioning, scrolling filter chips, and phone action toolbars) on Chromium and WebKit, security headers, and the health endpoint.
+Vitest covers validation defaults, tag normalization/merge helpers, template and slash-command helpers, backup parsing, image-reference helpers, import conflict resolution, NDJSON stream framing, and one-at-a-time streaming conflict resolution. Playwright covers pin/trash/undo/bulk flows, note kinds, task and reminder creation/editing/badges/views, reserved-tag isolation, plain-note hiding, trash restore and permanent deletion, revision history, tag rename/merge, the command palette, templates, slash commands, inline formatting, orphan-image cleanup, import preview strategies, backups, cron authentication, user-scoped images, public share links, search filters, virtualized grid rendering, note-card spacing and preview continuity, image-card zone visibility with long content and multiple uploads, lazy cover images, streaming export/import, axe WCAG A/AA checks (including the new dialogs), keyboard focus behavior, mobile regressions (320px header overflow, one-column grid, 44px selection target, touch-visible image removal, safe-area dialogs, visual-viewport positioning, scrolling filter chips, and phone action toolbars) on Chromium and WebKit, security headers, and the health endpoint.
 
 Playwright uses a separate `notes_e2e` database so it never touches your notes. Create it once:
 
@@ -144,9 +147,11 @@ The E2E runner applies migrations to `notes_e2e` and starts a production server 
 | --- | --- |
 | `/` | Public landing page |
 | `/login`, `/register` | Email/password authentication |
-| `/notes` | Protected notes grid, search, tags, bulk actions, and floating editor popover |
-| `/notes/:id` | Protected full note detail view with public sharing controls |
+| `/notes` | Protected workspace with six views, saved views, search, tags, bulk actions, and floating editor popover |
+| `/notes/:id` | Protected full note detail on hard load; soft navigation from the workspace opens the same note in the `@panel` side panel |
 | `/notes/:id/preview` | Owner-only private preview, or public preview when a valid `?token=` is present |
+| `/notes/tags` | Protected tag directory for create, rename, and merge |
+| `/notes/notebooks` | Protected notebook manager for create and rename |
 | `/notes/trash` | Protected recently-deleted notes with restore and permanent delete |
 | `/settings` | Protected account, appearance, data, backups, and image settings |
 
@@ -164,8 +169,13 @@ The E2E runner applies migrations to `notes_e2e` and starts a production server 
 | `GET` | `/api/notes/:id/revisions` | List saved revisions for a note |
 | `POST` | `/api/notes/:id/revisions/:revisionId/restore` | Restore a revision reversibly |
 | `POST` / `DELETE` | `/api/notes/:id/share` | Create/renew or revoke a tokenized public link |
-| `POST` | `/api/notes/bulk` | Pin, tag, or move multiple notes to trash |
-| `POST` | `/api/notes/tags` | Rename or merge tags with revision snapshots |
+| `POST` | `/api/notes/bulk` | Pin, tag, change kind, or move multiple notes to trash |
+| `POST` | `/api/notes/tags` | Legacy name-based tag rename/merge with revision snapshots |
+| `GET` / `POST` | `/api/tags` | List directory tags or create one |
+| `PATCH` / `DELETE` | `/api/tags/:id` | Rename or delete a directory tag and rewrite note membership |
+| `POST` | `/api/tags/merge` | Merge two directory tags and rewrite note membership |
+| `GET` / `POST` | `/api/notebooks` | List notebooks or create one (case-insensitive unique names) |
+| `PATCH` / `DELETE` | `/api/notebooks/:id` | Rename or delete a notebook |
 | `GET` | `/api/notes/trash` | List trashed notes |
 | `DELETE` | `/api/notes/trash` | Permanently delete all trashed notes |
 | `POST` / `DELETE` | `/api/notes/trash/:id` | Restore or permanently delete one trashed note |
@@ -211,9 +221,14 @@ app/
   (auth)/layout.tsx            Shared two-column auth shell
   (auth)/login/page.tsx        Sign-in card
   (auth)/register/page.tsx     Sign-up card
-  notes/page.tsx               Protected notes page
-  notes/[id]/page.tsx          Protected full note detail page
+  notes/(list)/page.tsx        Protected workspace with the six view renderers
+  notes/layout.tsx             Renders children alongside the @panel parallel slot
+  notes/@panel/(.)[id]/page.tsx Intercepts soft /notes/:id navigation as a side panel
+  notes/@panel/default.tsx     Empty panel fallback for hard loads and workspace routes
+  notes/[id]/(detail)/page.tsx Protected full note detail page for deep links/reloads
   notes/[id]/preview/page.tsx  Private owner preview and tokenized public preview
+  notes/tags/                  Protected tag manager
+  notes/notebooks/             Protected notebook manager
   notes/trash/page.tsx         Protected trash/recently-deleted notes
   settings/page.tsx            Protected settings page
   page.tsx                     Landing page
@@ -222,10 +237,14 @@ components/
   landing/                     Sky, stickers, pen trail, notes mock
   ui/                          shadcn-style primitives
   notes-app.tsx                Notes CRUD UI with Markdown, bulk actions, and editor tools
+  workspace-views.tsx          List, Board, Calendar, Table, Tasks, and Reminders renderers
+  view-switcher.tsx            Six-view picker, filters, and saved-view manager
   command-palette.tsx          Ctrl/Cmd+K command palette
-  tag-manager.tsx              Tag rename/merge dialog
+  management/                  Shared modal shell and tag/notebook manager forms
   note-preview.tsx             Title-anchored popover and reusable preview panel
-  note-detail.tsx              Full note detail UI
+  note-detail-view.tsx         Shared detail UI used by the page and panel
+  note-detail-panel.tsx        Focus-trapped side-panel shell for intercepted routes
+  note-detail.tsx              Full-page shell around NoteDetailView
   note-history.tsx             Revision history dialog and restore UI
   trash-app.tsx                Trash list with restore/permanent delete
   share-note.tsx               Public link create/renew/revoke popover
@@ -239,7 +258,11 @@ lib/
   notes-files.ts               Backup and Markdown frontmatter helpers
   notes-query.ts               Paged active/trash queries and cursors
   notes-shared.ts              Shared note, revision, and backup types
-  tag-manager.ts               Tag normalization, matching, and rewrite helpers
+  api-response.ts              Zod-validated API bodies and shared error parsing
+  note-detail-data.ts          Shared loader for full-page and panel note detail
+  view-store.ts                Six view kinds, filters, and saved views
+  tag-directory.ts             Directory-backed tag create/rename/merge helpers
+  tag-manager.ts               Legacy name-based tag normalization and rewrites
   templates.ts                 Built-in templates, slash commands, and editor helpers
   revisions.ts                 Revision snapshots, pruning, and change detection
   backups.ts                   Backup building, streaming, storage, and retention
@@ -253,6 +276,7 @@ lib/
   query-timing.ts              Slow-query logging and optional full Prisma query logs
   prisma.ts                    Prisma client + pg adapter with query timing
   session.ts                   Server-side session helper
+  use-anchored-position.ts     Shared viewport-aware portal positioning
   utils.ts                     cn() class helper
   validations.ts               Zod schemas
 prisma/schema.prisma           Database models

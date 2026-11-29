@@ -6,8 +6,11 @@ import {
 } from "@playwright/test";
 
 import {
+  chooseComboboxOption,
   createNote,
   createNotebook,
+  openFilterMenu,
+  openNotesMenu,
   waitForNotesGrid,
   type CreatedNote,
   type Notebook,
@@ -365,25 +368,38 @@ test("streaming import recreates a notebook named only in a note", async ({
   }
 });
 
-test("notebook manager supports keyboard create, rename, and delete", async ({
+test("notebooks page supports keyboard create, rename, and delete", async ({
   page,
 }) => {
   const stamp = String(Date.now());
   await page.goto("/notes");
+  await waitForNotesGrid(page);
 
-  const trigger = page.getByRole("button", { name: "Manage notebooks" });
-  await trigger.focus();
+  const menu = await openNotesMenu(page);
+  const link = menu.getByRole("link", { name: "Manage notebooks" });
+  await link.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/notes\/notebooks$/);
+  await expect(
+    page.getByRole("heading", { name: "Manage notebooks" }),
+  ).toBeVisible();
+
+  const createTrigger = page.getByRole("button", { name: "New notebook" });
+  await createTrigger.focus();
   await page.keyboard.press("Enter");
 
-  const dialog = page.getByRole("dialog", { name: "Manage notebooks" });
+  const dialog = page.getByRole("dialog", { name: "New notebook" });
   await expect(dialog).toBeVisible();
-  const nameInput = dialog.getByRole("textbox");
+  const nameInput = dialog.getByLabel("Notebook name");
   await expect(nameInput).toBeFocused();
 
   const name = `Keyboard ${stamp}`;
   await nameInput.fill(name);
   await nameInput.press("Enter");
-  await expect(dialog.locator("li").filter({ hasText: name })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.locator("[data-notebook-row]").filter({ hasText: name }),
+  ).toBeVisible();
 
   const created = await findNotebook(page.request, name);
   const assigned = await createNote(
@@ -394,19 +410,29 @@ test("notebook manager supports keyboard create, rename, and delete", async ({
     created.id,
   );
 
-  const row = dialog.locator("li").filter({ hasText: name });
-  await row.getByRole("button", { name: "Rename" }).click();
-  await expect(nameInput).toHaveValue(name);
+  await page.getByRole("button", { name: `Rename notebook ${name}` }).click();
+  const renameDialog = page.getByRole("dialog", { name: "Rename notebook" });
+  await expect(renameDialog).toBeVisible();
+  await expect(renameDialog.getByLabel("Notebook name")).toHaveValue(name);
 
   const renamed = `Keyboard renamed ${stamp}`;
-  await nameInput.fill(renamed);
-  await dialog.locator("form").getByRole("button", { name: "Rename" }).click();
-  await expect(dialog.locator("li").filter({ hasText: renamed })).toBeVisible();
+  await renameDialog.getByLabel("Notebook name").fill(renamed);
+  await renameDialog.getByRole("button", { name: "Rename" }).click();
+  await expect(renameDialog).toHaveCount(0);
+  await expect(
+    page.locator("[data-notebook-row]").filter({ hasText: renamed }),
+  ).toBeVisible();
 
-  const renamedRow = dialog.locator("li").filter({ hasText: renamed });
-  await renamedRow.getByRole("button", { name: "Delete" }).click();
-  await renamedRow.getByRole("button", { name: "Confirm delete" }).click();
-  await expect(dialog.locator("li").filter({ hasText: renamed })).toHaveCount(0);
+  await page
+    .getByRole("button", { name: `Delete notebook ${renamed}` })
+    .click();
+  const confirm = page.getByRole("alertdialog", { name: "Delete notebook" });
+  await expect(confirm).toBeVisible();
+  await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await confirm.getByRole("button", { name: "Delete notebook" }).click();
+  await expect(
+    page.locator("[data-notebook-row]").filter({ hasText: renamed }),
+  ).toHaveCount(0);
 
   await expect
     .poll(async () => {
@@ -415,9 +441,12 @@ test("notebook manager supports keyboard create, rename, and delete", async ({
     })
     .toBeNull();
 
+  await createTrigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(trigger).toBeFocused();
+  await expect(createTrigger).toBeFocused();
 });
 
 test("notebook filters, editor assignment, and bulk moves work from the UI", async ({
@@ -438,7 +467,10 @@ test("notebook filters, editor assignment, and bulk moves work from the UI", asy
   await page.goto("/notes");
   await waitForNotesGrid(page);
 
-  const chip = page.getByRole("button", { name: `Filter by notebook ${name}` });
+  const filterMenu = await openFilterMenu(page);
+  const chip = filterMenu.getByRole("button", {
+    name: `Filter by notebook ${name}`,
+  });
   await chip.click();
   await expect(chip).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("status").first()).toHaveText("1 note");
@@ -448,26 +480,40 @@ test("notebook filters, editor assignment, and bulk moves work from the UI", asy
   await expect(assignedCard).toBeVisible();
   await expect(assignedCard).toContainText(name);
 
-  const unorganized = page.getByRole("button", { name: "Filter by Unorganized" });
+  const unorganized = filterMenu.getByRole("button", {
+    name: "Filter by Unorganized",
+  });
   await unorganized.click();
   await expect(unorganized).toHaveAttribute("aria-pressed", "true");
   await expect(
     page.locator('[data-slot="card"]').filter({ hasText: loose.title }),
   ).toBeVisible();
 
-  await page.getByRole("button", { name: "All notebooks" }).click();
+  await filterMenu.getByRole("button", { name: "All notebooks" }).click();
+  await page.keyboard.press("Escape");
+  await openNotesMenu(page);
   await page.getByRole("button", { name: "Open command palette" }).click();
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette
     .getByRole("combobox", { name: "Search commands and notes" })
     .fill(`Filter by ${name}`);
   await palette.getByRole("option", { name: `Filter by ${name}` }).click();
-  await expect(chip).toHaveAttribute("aria-pressed", "true");
+  const reopenedFilterMenu = await openFilterMenu(page);
+  await expect(
+    reopenedFilterMenu.getByRole("button", {
+      name: `Filter by notebook ${name}`,
+    }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
 
   await page.getByRole("button", { name: "New note" }).click();
   const editorTitle = page.getByRole("textbox", { name: "Title" });
   await editorTitle.fill(`Draft notebook ${stamp}`);
-  await page.getByLabel("Notebook", { exact: true }).selectOption(notebook.id);
+  await chooseComboboxOption(
+    page,
+    page.getByRole("combobox", { name: "Notebook", exact: true }),
+    notebook.name,
+  );
   await page.getByRole("button", { name: "Add note" }).click();
 
   let editorNote: CreatedNote | undefined;
@@ -485,14 +531,20 @@ test("notebook filters, editor assignment, and bulk moves work from the UI", asy
     .toBe(true);
   expect(editorNote?.notebookId).toBe(notebook.id);
 
-  await page.getByRole("button", { name: "All notebooks" }).click();
+  const finalFilterMenu = await openFilterMenu(page);
+  await finalFilterMenu.getByRole("button", { name: "All notebooks" }).click();
+  await page.keyboard.press("Escape");
   await page.getByRole("textbox", { name: "Search notes" }).fill(stamp);
   await expect(page.getByRole("status").first()).toHaveText("3 notes");
   await page.getByRole("checkbox", { name: `Select ${loose.title}` }).check();
   const bulkActions = page.getByRole("group", { name: "Bulk actions" });
-  await bulkActions
-    .getByRole("combobox", { name: "Notebook for selected notes" })
-    .selectOption(notebook.id);
+  await chooseComboboxOption(
+    page,
+    bulkActions.getByRole("combobox", {
+      name: "Notebook for selected notes",
+    }),
+    notebook.name,
+  );
   await bulkActions.getByRole("button", { name: "Move", exact: true }).click();
 
   await expect

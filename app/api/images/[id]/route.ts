@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 
-import { stripImageFromNotes } from "@/lib/image-store";
+import {
+  isImageReferenced,
+  stripImageFromNote,
+  stripImageFromNotes,
+} from "@/lib/image-store";
 import { extractImageIds } from "@/lib/images-shared";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/session";
@@ -38,7 +42,6 @@ export async function GET(request: Request, { params }: RouteContext) {
   const share = token ? await getShareByToken(token) : null;
 
   let image: ImageRow | null = null;
-  let viaShare = false;
 
   if (share) {
     const note = await prisma.note.findFirst({
@@ -50,7 +53,6 @@ export async function GET(request: Request, { params }: RouteContext) {
       image = await prisma.noteImage.findFirst({
         where: { id, userId: share.userId },
       });
-      viaShare = Boolean(image);
     }
   }
 
@@ -70,15 +72,11 @@ export async function GET(request: Request, { params }: RouteContext) {
     return NextResponse.json({ error: "Image not found" }, { status: 404 });
   }
 
-  return serveImage(
-    image,
-    viaShare
-      ? "private, no-store"
-      : "private, max-age=31536000, immutable",
-  );
+  // Images are mutable and deletable, so keep them out of long-lived caches.
+  return serveImage(image, "private, no-store");
 }
 
-export async function DELETE(_request: Request, { params }: RouteContext) {
+export async function DELETE(request: Request, { params }: RouteContext) {
   const user = await getCurrentUser();
 
   if (!user) {
@@ -86,6 +84,13 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
   }
 
   const { id } = await params;
+  const body = (await request.json().catch(() => null)) as {
+    noteId?: unknown;
+  } | null;
+  // A note-scoped removal only unlinks the attachment from that note. The
+  // library delete path (no noteId) still removes every reference first.
+  const noteId = typeof body?.noteId === "string" ? body.noteId : null;
+
   const image = await prisma.noteImage.findFirst({
     where: { id, userId: user.id },
     select: { id: true },
@@ -95,8 +100,22 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
     return NextResponse.json({ error: "Image not found" }, { status: 404 });
   }
 
-  await stripImageFromNotes(user.id, id);
+  if (noteId) {
+    const noteFound = await stripImageFromNote(user.id, noteId, id);
+    if (!noteFound) {
+      return NextResponse.json({ error: "Note not found" }, { status: 404 });
+    }
+  } else {
+    await stripImageFromNotes(user.id, id);
+  }
+
+  // Keep the blob when another note, trashed note, or revision can still
+  // restore a reference to it.
+  if (await isImageReferenced(user.id, id)) {
+    return NextResponse.json({ ok: true, deleted: false });
+  }
+
   await prisma.noteImage.deleteMany({ where: { id, userId: user.id } });
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, deleted: true });
 }

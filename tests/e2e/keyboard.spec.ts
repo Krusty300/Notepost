@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { createNote, waitForNotesGrid } from "./helpers";
+import { createNote, openNotesMenu, waitForNotesGrid } from "./helpers";
 
 test("action popover traps focus and returns it to the trigger", async ({
   page,
@@ -13,25 +13,26 @@ test("action popover traps focus and returns it to the trigger", async ({
   const trigger = page.getByRole("button", {
     name: `Show actions for ${title}`,
   });
-  const dialog = page.getByRole("dialog", { name: `Actions for ${title}` });
+  const menu = page.getByRole("menu", { name: `Actions for ${title}` });
 
   await trigger.focus();
   await page.keyboard.press("Enter");
 
-  await expect(dialog).toBeVisible();
+  await expect(menu).toBeVisible();
   await expect(
-    dialog.getByRole("link", { name: "View full note" }),
+    menu.getByRole("menuitem", { name: "View full note" }),
   ).toBeFocused();
 
   await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
+  await expect(menu).toHaveCount(0);
   await expect(trigger).toBeFocused();
 });
 
 test("shortcuts dialog is keyboard reachable and closable", async ({ page }) => {
   await page.goto("/notes");
 
-  const trigger = page.getByRole("button", { name: "Keyboard shortcuts" });
+  const menu = await openNotesMenu(page);
+  const trigger = menu.getByRole("button", { name: "Keyboard shortcuts" });
   const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
 
   await trigger.click();
@@ -46,7 +47,7 @@ test("shortcuts dialog is keyboard reachable and closable", async ({ page }) => 
 
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(trigger).toBeFocused();
+  await expect(page.getByRole("button", { name: "More actions" })).toBeFocused();
 });
 
 test("delete toast exposes the undo action to keyboard users", async ({
@@ -60,8 +61,8 @@ test("delete toast exposes the undo action to keyboard users", async ({
     .getByRole("button", { name: `Show actions for ${title}` })
     .click();
   await page
-    .getByRole("dialog", { name: `Actions for ${title}` })
-    .getByRole("button", { name: "Delete" })
+    .getByRole("menu", { name: `Actions for ${title}` })
+    .getByRole("menuitem", { name: "Delete" })
     .click();
 
   const toast = page.getByRole("alertdialog");

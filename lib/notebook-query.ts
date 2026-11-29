@@ -38,6 +38,13 @@ function toIso(value: Date | string) {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
 
+function isDuplicateNotebookError(error: unknown) {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === "P2002"
+  );
+}
+
 export function serializeNotebook(row: NotebookRow): Notebook {
   return {
     id: row.id,
@@ -93,24 +100,30 @@ export async function createNotebook(userId: string, rawName: string) {
     throw new Error("Notebook name is invalid.");
   }
 
-  return prisma.$transaction(async (tx) => {
-    const [count, duplicate] = await Promise.all([
-      tx.notebook.count({ where: { userId } }),
-      tx.notebook.findFirst({
-        where: { userId, name: { equals: name, mode: "insensitive" } },
-        select: { id: true },
-      }),
-    ]);
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const [count, duplicate] = await Promise.all([
+        tx.notebook.count({ where: { userId } }),
+        tx.notebook.findFirst({
+          where: { userId, name: { equals: name, mode: "insensitive" } },
+          select: { id: true },
+        }),
+      ]);
 
-    if (count >= MAX_NOTEBOOKS) throw new NotebookLimitError();
-    if (duplicate) throw new DuplicateNotebookError();
+      if (count >= MAX_NOTEBOOKS) throw new NotebookLimitError();
+      if (duplicate) throw new DuplicateNotebookError();
 
-    const created = await tx.notebook.create({
-      data: { userId, name },
+      const created = await tx.notebook.create({
+        data: { userId, name },
+      });
+
+      return serializeNotebook({ ...created, noteCount: 0 });
     });
-
-    return serializeNotebook({ ...created, noteCount: 0 });
-  });
+  } catch (error) {
+    // A concurrent request can win the case-insensitive unique index.
+    if (isDuplicateNotebookError(error)) throw new DuplicateNotebookError();
+    throw error;
+  }
 }
 
 export async function renameNotebook(
@@ -124,25 +137,30 @@ export async function renameNotebook(
     throw new Error("Notebook name is invalid.");
   }
 
-  await prisma.$transaction(async (tx) => {
-    const duplicate = await tx.notebook.findFirst({
-      where: {
-        userId,
-        id: { not: id },
-        name: { equals: name, mode: "insensitive" },
-      },
-      select: { id: true },
+  try {
+    await prisma.$transaction(async (tx) => {
+      const duplicate = await tx.notebook.findFirst({
+        where: {
+          userId,
+          id: { not: id },
+          name: { equals: name, mode: "insensitive" },
+        },
+        select: { id: true },
+      });
+
+      if (duplicate) throw new DuplicateNotebookError();
+
+      const result = await tx.notebook.updateMany({
+        where: { id, userId },
+        data: { name },
+      });
+
+      if (result.count === 0) throw new NotebookNotFoundError();
     });
-
-    if (duplicate) throw new DuplicateNotebookError();
-
-    const result = await tx.notebook.updateMany({
-      where: { id, userId },
-      data: { name },
-    });
-
-    if (result.count === 0) throw new NotebookNotFoundError();
-  });
+  } catch (error) {
+    if (isDuplicateNotebookError(error)) throw new DuplicateNotebookError();
+    throw error;
+  }
 
   // Read after the transaction commits so the response includes the new name.
   const updated = await getNotebooks(userId);
@@ -193,9 +211,19 @@ export async function ensureNotebooks(
 
       if (total >= MAX_NOTEBOOKS) break;
 
-      const created = await tx.notebook.create({ data: { userId, name } });
-      byKey.set(key, created.id);
-      total += 1;
+      try {
+        const created = await tx.notebook.create({ data: { userId, name } });
+        byKey.set(key, created.id);
+        total += 1;
+      } catch (error) {
+        if (!isDuplicateNotebookError(error)) throw error;
+        const existing = await tx.notebook.findFirst({
+          where: { userId, name: { equals: name, mode: "insensitive" } },
+          select: { id: true },
+        });
+        if (!existing) throw error;
+        byKey.set(key, existing.id);
+      }
     }
 
     const resolved = new Map<string, string>();

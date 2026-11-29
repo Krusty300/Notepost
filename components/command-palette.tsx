@@ -8,12 +8,20 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { SearchIcon } from "lucide-react";
 
 import { Input } from "@/components/ui/input";
-import { visibleTags } from "@/lib/note-properties";
+import { ScrollSlider } from "@/components/ui/scroll-slider";
+import {
+  NOTE_KINDS,
+  NOTE_KIND_LABELS,
+  taskPropertySummary,
+  visibleTags,
+  type NoteKind,
+} from "@/lib/note-properties";
 import { NOTE_TEMPLATES } from "@/lib/templates";
 import {
   UNORGANIZED_NOTEBOOK,
@@ -40,10 +48,8 @@ type CommandPaletteProps = {
   canSave: boolean;
   currentView: ViewKind;
   onClose: () => void;
-  onNewNote: () => void;
+  onNewNote: (kind?: NoteKind) => void;
   onSaveNote: () => void;
-  onManageTags: () => void;
-  onManageNotebooks: () => void;
   onApplyTemplate: (templateId: string) => void;
   onTogglePinnedFilter: () => void;
   onSelectView: (kind: ViewKind) => void;
@@ -53,6 +59,7 @@ type CommandPaletteProps = {
   onFilterNotebook: (notebookId: string) => void;
   onOpenNote: (note: Note) => void;
   onNavigate: (href: string) => void;
+  returnFocusRef?: RefObject<HTMLElement | null>;
 };
 
 type PaletteItem = {
@@ -75,8 +82,6 @@ export function CommandPalette({
   onClose,
   onNewNote,
   onSaveNote,
-  onManageTags,
-  onManageNotebooks,
   onApplyTemplate,
   onTogglePinnedFilter,
   onSelectView,
@@ -86,10 +91,11 @@ export function CommandPalette({
   onFilterNotebook,
   onOpenNote,
   onNavigate,
+  returnFocusRef: externalReturnFocusRef,
 }: CommandPaletteProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const capturedFocusRef = useRef<HTMLElement | null>(null);
   const headingId = useId();
   const listId = useId();
   const [query, setQuery] = useState("");
@@ -101,18 +107,23 @@ export function CommandPalette({
   useBodyScrollLock(open);
 
   const close = useCallback(() => {
-    if (returnFocusRef.current?.isConnected) {
-      returnFocusRef.current.focus({ preventScroll: true });
+    const external = externalReturnFocusRef?.current;
+    const target =
+      external?.isConnected === false
+        ? capturedFocusRef.current
+        : (external ?? capturedFocusRef.current);
+    if (target?.isConnected) {
+      target.focus({ preventScroll: true });
     }
     onClose();
-  }, [onClose]);
+  }, [externalReturnFocusRef, onClose]);
 
   useFocusTrap({ ref: panelRef, active: open, onEscape: close });
 
   useEffect(() => {
     if (!open) return;
 
-    returnFocusRef.current =
+    capturedFocusRef.current =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
@@ -178,19 +189,26 @@ export function CommandPalette({
         hint: "Open a blank draft",
         run: onNewNote,
       },
+      ...NOTE_KINDS.filter((kind) => kind !== "note").map((kind) => ({
+        id: `new-${kind}`,
+        group: "Actions",
+        label: `New ${NOTE_KIND_LABELS[kind].toLowerCase()}`,
+        hint: `Open a blank ${NOTE_KIND_LABELS[kind].toLowerCase()} draft`,
+        run: () => onNewNote(kind),
+      })),
       {
         id: "manage-tags",
         group: "Actions",
         label: "Manage tags",
-        hint: "Rename or merge tags",
-        run: onManageTags,
+        hint: "Create, rename, or merge tags",
+        run: () => onNavigate("/notes/tags"),
       },
       {
         id: "manage-notebooks",
         group: "Actions",
         label: "Manage notebooks",
         hint: "Create, rename, or delete notebooks",
-        run: onManageNotebooks,
+        run: () => onNavigate("/notes/notebooks"),
       },
       {
         id: toggleKey,
@@ -300,8 +318,6 @@ export function CommandPalette({
     onClearFilters,
     onFilterNotebook,
     onFilterTag,
-    onManageNotebooks,
-    onManageTags,
     onNavigate,
     onNewNote,
     onSaveNote,
@@ -315,18 +331,20 @@ export function CommandPalette({
   const noteItems = useMemo<PaletteItem[]>(() => {
     const source = query.trim() ? results : notes.slice(0, 5);
 
-    return source.map((note) => ({
-      id: `note-${note.id}`,
-      group: query.trim() ? "Notes" : "Recent notes",
-      label: note.title,
-      hint:
-        visibleTags(note.tags).length > 0
-          ? visibleTags(note.tags)
-              .map((tag) => `#${tag}`)
-              .join(" ")
-          : "Open in editor",
-      run: () => onOpenNote(note),
-    }));
+    return source.map((note) => {
+      const tags = visibleTags(note.tags)
+        .map((tag) => `#${tag}`)
+        .join(" ");
+      const summary = taskPropertySummary(note.tags);
+
+      return {
+        id: `note-${note.id}`,
+        group: query.trim() ? "Notes" : "Recent notes",
+        label: note.title,
+        hint: [tags, summary].filter(Boolean).join(" · ") || "Open in editor",
+        run: () => onOpenNote(note),
+      };
+    });
   }, [notes, query, results, onOpenNote]);
 
   const items = useMemo(() => {
@@ -373,7 +391,8 @@ export function CommandPalette({
   const listMaxHeight = Math.max(180, viewport.height - topInViewport - 120);
 
   return createPortal(
-    <div
+    <ScrollSlider
+      as="div"
       ref={panelRef}
       role="dialog"
       aria-modal="true"
@@ -431,7 +450,8 @@ export function CommandPalette({
         </div>
       </div>
 
-      <div
+      <ScrollSlider
+        as="div"
         id={listId}
         role="listbox"
         aria-label="Commands and notes"
@@ -485,8 +505,8 @@ export function CommandPalette({
             );
           })
         )}
-      </div>
-    </div>,
+      </ScrollSlider>
+    </ScrollSlider>,
     document.body,
   );
 }

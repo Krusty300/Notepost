@@ -1,11 +1,13 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useId,
   useRef,
   useState,
   type CSSProperties,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -17,7 +19,13 @@ import {
 
 import { MarkdownPreview } from "@/components/markdown-preview";
 import { Button } from "@/components/ui/button";
+import { ScrollSlider } from "@/components/ui/scroll-slider";
 import {
+  taskPropertySummary,
+  visibleTags,
+} from "@/lib/note-properties";
+import {
+  formatExactDate,
   formatRelativeDate,
   type Note,
   type RevisionsResponse,
@@ -30,12 +38,33 @@ type NoteHistoryProps = {
   noteId: string;
   noteTitle: string;
   onRestored: (note: Note) => void;
+  /** Controlled by the note actions menu when used without a trigger. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  trigger?: boolean;
+  returnFocusRef?: RefObject<HTMLElement | null>;
 };
 
-export function NoteHistory({ noteId, noteTitle, onRestored }: NoteHistoryProps) {
-  const [open, setOpen] = useState(false);
+export function NoteHistory({
+  noteId,
+  noteTitle,
+  onRestored,
+  open: controlledOpen,
+  onOpenChange,
+  trigger = true,
+  returnFocusRef,
+}: NoteHistoryProps) {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (controlledOpen === undefined) setUncontrolledOpen(next);
+      onOpenChange?.(next);
+    },
+    [controlledOpen, onOpenChange],
+  );
   const [data, setData] = useState<RevisionsResponse | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(open);
   const [error, setError] = useState<string | null>(null);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -45,10 +74,11 @@ export function NoteHistory({ noteId, noteTitle, onRestored }: NoteHistoryProps)
 
   useBodyScrollLock(open);
 
-  const close = () => setOpen(false);
   const closeAndReturnFocus = () => {
-    triggerRef.current?.focus({ preventScroll: true });
-    close();
+    (returnFocusRef?.current ?? triggerRef.current)?.focus({
+      preventScroll: true,
+    });
+    setOpen(false);
   };
   const openAndLoad = () => {
     setData(null);
@@ -119,19 +149,21 @@ export function NoteHistory({ noteId, noteTitle, onRestored }: NoteHistoryProps)
 
   return (
     <>
-      <Button
-        ref={triggerRef}
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={() => (open ? closeAndReturnFocus() : openAndLoad())}
-        aria-label={`Version history for ${noteTitle || "Untitled note"}`}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-      >
-        <HistoryIcon aria-hidden />
-        History
-      </Button>
+      {trigger ? (
+        <Button
+          ref={triggerRef}
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => (open ? closeAndReturnFocus() : openAndLoad())}
+          aria-label={`Version history for ${noteTitle || "Untitled note"}`}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+        >
+          <HistoryIcon aria-hidden />
+          History
+        </Button>
+      ) : null}
 
       {open &&
         typeof document !== "undefined" &&
@@ -175,7 +207,7 @@ export function NoteHistory({ noteId, noteTitle, onRestored }: NoteHistoryProps)
                 </Button>
               </div>
 
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+              <ScrollSlider className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
                 {loading ? (
                   <p
                     role="status"
@@ -199,66 +231,76 @@ export function NoteHistory({ noteId, noteTitle, onRestored }: NoteHistoryProps)
                   </div>
                 ) : (
                   <ol className="space-y-3">
-                    {data.revisions.map((revision, index) => (
-                      <li
-                        key={revision.id}
-                        className="rounded-xl border bg-muted/30 px-4 py-3"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="break-words font-sans text-sm font-semibold">
-                              {revision.title || "Untitled note"}
-                            </p>
-                            <p
-                              className="mt-1 text-xs text-muted-foreground"
-                              suppressHydrationWarning
-                              data-revision-date=""
+                    {data.revisions.map((revision, index) => {
+                      const displayTags = visibleTags(revision.tags);
+                      const summary = taskPropertySummary(revision.tags);
+
+                      return (
+                        <li
+                          key={revision.id}
+                          className="rounded-xl border bg-muted/30 px-4 py-3"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="break-words font-sans text-sm font-semibold">
+                                {revision.title || "Untitled note"}
+                              </p>
+                              <p
+                                className="mt-1 text-xs text-muted-foreground"
+                                suppressHydrationWarning
+                                data-revision-date=""
+                              >
+                                {index === 0 ? "Latest · " : ""}
+                                {formatRelativeDate(revision.createdAt)}
+                                {displayTags.length > 0
+                                  ? ` · #${displayTags.join(" #")}`
+                                  : summary
+                                    ? ` · ${summary}`
+                                    : ""}
+                                <span className="sr-only">
+                                  {" "}
+                                  ({formatExactDate(revision.createdAt)})
+                                </span>
+                              </p>
+                            </div>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => void restore(revision.id)}
+                              disabled={restoringId !== null}
                             >
-                              {index === 0 ? "Latest · " : ""}
-                              {formatRelativeDate(revision.createdAt)}
-                              {revision.tags.length > 0
-                                ? ` · #${revision.tags.join(" #")}`
-                                : ""}
-                              <span className="sr-only">
-                                {" "}
-                                ({new Date(revision.createdAt).toLocaleString()})
-                              </span>
-                            </p>
+                              {restoringId === revision.id ? (
+                                <LoaderCircleIcon
+                                  className="size-4 animate-spin"
+                                  aria-hidden
+                                />
+                              ) : (
+                                <RotateCcwIcon aria-hidden />
+                              )}
+                              Restore
+                            </Button>
                           </div>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => void restore(revision.id)}
-                            disabled={restoringId !== null}
-                          >
-                            {restoringId === revision.id ? (
-                              <LoaderCircleIcon
-                                className="size-4 animate-spin"
-                                aria-hidden
+                          <details className="mt-3">
+                            <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
+                              View content
+                            </summary>
+                            <ScrollSlider
+                              size="sm"
+                              className="mt-2 max-h-48 overflow-y-auto rounded-lg bg-background/70 p-3"
+                            >
+                              <MarkdownPreview
+                                content={revision.content || "_No content._"}
+                                className="text-sm"
                               />
-                            ) : (
-                              <RotateCcwIcon aria-hidden />
-                            )}
-                            Restore
-                          </Button>
-                        </div>
-                        <details className="mt-3">
-                          <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
-                            View content
-                          </summary>
-                          <div className="mt-2 max-h-48 overflow-y-auto rounded-lg bg-background/70 p-3">
-                            <MarkdownPreview
-                              content={revision.content || "_No content._"}
-                              className="text-sm"
-                            />
-                          </div>
-                        </details>
-                      </li>
-                    ))}
+                            </ScrollSlider>
+                          </details>
+                        </li>
+                      );
+                    })}
                   </ol>
                 )}
-              </div>
+              </ScrollSlider>
             </div>
           </>,
           document.body,

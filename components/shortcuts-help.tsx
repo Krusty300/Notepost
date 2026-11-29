@@ -1,16 +1,21 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { KeyboardIcon, XIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { ScrollSlider } from "@/components/ui/scroll-slider";
+import { hasOpenOverlay } from "@/lib/overlay-guards";
 import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 import { useVisualViewport } from "@/lib/use-visual-viewport";
@@ -25,10 +30,34 @@ const SHORTCUTS = [
   { keys: "Tab", description: "Move through controls in an open popover" },
 ] as const;
 
-export function ShortcutsHelp() {
-  const [open, setOpen] = useState(false);
+type ShortcutsHelpProps = {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  trigger?: boolean;
+  /** Set false when another instance owns the global `?` hotkey. */
+  enableHotkey?: boolean;
+  returnFocusRef?: RefObject<HTMLElement | null>;
+};
+
+export function ShortcutsHelp({
+  open: controlledOpen,
+  onOpenChange,
+  trigger = true,
+  enableHotkey = true,
+  returnFocusRef,
+}: ShortcutsHelpProps) {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (controlledOpen === undefined) setUncontrolledOpen(next);
+      onOpenChange?.(next);
+    },
+    [controlledOpen, onOpenChange],
+  );
   const panelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const capturedFocusRef = useRef<HTMLElement | null>(null);
   const headingId = useId();
   const viewport = useVisualViewport();
 
@@ -37,9 +66,23 @@ export function ShortcutsHelp() {
   const close = () => setOpen(false);
 
   const closeAndReturnFocus = () => {
-    triggerRef.current?.focus({ preventScroll: true });
+    const external = returnFocusRef?.current;
+    const target =
+      external?.isConnected === false
+        ? (capturedFocusRef.current ?? triggerRef.current)
+        : (external ?? capturedFocusRef.current ?? triggerRef.current);
+    target?.focus({ preventScroll: true });
     close();
   };
+
+  // Capture before the trap's layout effect moves focus into the dialog.
+  useLayoutEffect(() => {
+    if (!open) return;
+    capturedFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+  }, [open]);
 
   useFocusTrap({
     ref: panelRef,
@@ -49,6 +92,8 @@ export function ShortcutsHelp() {
   });
 
   useEffect(() => {
+    if (!enableHotkey) return;
+
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key !== "?" || event.metaKey || event.ctrlKey || event.altKey) {
         return;
@@ -63,13 +108,7 @@ export function ShortcutsHelp() {
         return;
       }
 
-      if (
-        document.querySelector(
-          "[data-note-preview], [data-note-card-actions], [data-shortcuts-dialog], [data-command-palette], [data-tag-manager], [data-note-history-dialog], [data-note-editor][data-state='open'], [data-view-switcher-panel]",
-        )
-      ) {
-        return;
-      }
+      if (hasOpenOverlay(document)) return;
 
       event.preventDefault();
       setOpen(true);
@@ -77,7 +116,7 @@ export function ShortcutsHelp() {
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [enableHotkey, setOpen]);
 
   const panelStyle: CSSProperties = {
     top: viewport.offsetTop + viewport.height / 2,
@@ -88,24 +127,27 @@ export function ShortcutsHelp() {
 
   return (
     <>
-      <Button
-        ref={triggerRef}
-        type="button"
-        variant="outline"
-        size="sm"
-        aria-label="Keyboard shortcuts"
-        aria-keyshortcuts="?"
-        aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-      >
-        <KeyboardIcon aria-hidden />
-        <span className="hidden sm:inline">Shortcuts</span>
-      </Button>
+      {trigger ? (
+        <Button
+          ref={triggerRef}
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label="Keyboard shortcuts"
+          aria-keyshortcuts="?"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          <KeyboardIcon aria-hidden />
+          <span className="hidden sm:inline">Shortcuts</span>
+        </Button>
+      ) : null}
 
       {open &&
         typeof document !== "undefined" &&
         createPortal(
-          <div
+          <ScrollSlider
+            as="div"
             ref={panelRef}
             role="dialog"
             aria-modal="true"
@@ -149,7 +191,7 @@ export function ShortcutsHelp() {
                 </div>
               ))}
             </dl>
-          </div>,
+          </ScrollSlider>,
           document.body,
         )}
     </>

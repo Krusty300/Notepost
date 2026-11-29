@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   CheckIcon,
@@ -14,24 +21,30 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ScrollSlider } from "@/components/ui/scroll-slider";
+import { Select } from "@/components/ui/select";
 import {
   SHARE_EXPIRIES,
   SHARE_EXPIRY_LABELS,
+  formatExactDate,
   type ShareExpiry,
 } from "@/lib/notes-shared";
 import { cn } from "@/lib/utils";
-import { useVisualViewport } from "@/lib/use-visual-viewport";
-
-type Position = {
-  top: number;
-  left: number;
-};
+import { useAnchoredPosition } from "@/lib/use-anchored-position";
+import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
+import { useFocusTrap } from "@/lib/use-focus-trap";
 
 type ShareNoteProps = {
   noteId: string;
   noteTitle: string;
   initialActive: boolean;
   initialExpiresAt: string | null;
+  /** Controlled by the note actions menu when used without a trigger. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  trigger?: boolean;
+  returnFocusRef?: RefObject<HTMLElement | null>;
+  anchorRef?: RefObject<HTMLElement | null>;
 };
 
 type ShareResponse = {
@@ -45,7 +58,7 @@ function expiryLabel(value: string | null) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "Expires soon";
 
-  return `Expires ${date.toLocaleString()}`;
+  return `Expires ${formatExactDate(date)}`;
 }
 
 export function ShareNote({
@@ -53,13 +66,33 @@ export function ShareNote({
   noteTitle,
   initialActive,
   initialExpiresAt,
+  open: controlledOpen,
+  onOpenChange,
+  trigger = true,
+  returnFocusRef,
+  anchorRef,
 }: ShareNoteProps) {
   const panelId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const positionAnchorRef = anchorRef ?? buttonRef;
 
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (controlledOpen === undefined) setUncontrolledOpen(next);
+      onOpenChange?.(next);
+    },
+    [controlledOpen, onOpenChange],
+  );
+  const closeAndReturnFocus = useCallback(() => {
+    setOpen(false);
+    (returnFocusRef?.current ?? buttonRef.current)?.focus({
+      preventScroll: true,
+    });
+  }, [returnFocusRef, setOpen]);
   const [busy, setBusy] = useState(false);
   const [url, setUrl] = useState<string | null>(null);
   const [active, setActive] = useState(initialActive);
@@ -67,8 +100,24 @@ export function ShareNote({
   const [expiresIn, setExpiresIn] = useState<ShareExpiry>("never");
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [position, setPosition] = useState<Position | null>(null);
-  const viewport = useVisualViewport();
+
+  const { style, ready } = useAnchoredPosition({
+    anchorRef: positionAnchorRef,
+    panelRef,
+    active: open,
+    width: 336,
+    maxHeight: 10000,
+    align: "end",
+    offset: 8,
+  });
+
+  useBodyScrollLock(open);
+  useFocusTrap({
+    ref: panelRef,
+    active: open,
+    autoFocus: true,
+    onEscape: closeAndReturnFocus,
+  });
 
   useEffect(
     () => () => {
@@ -76,66 +125,6 @@ export function ShareNote({
     },
     [],
   );
-
-  useEffect(() => {
-    if (!open || !buttonRef.current || !panelRef.current) return;
-
-    const updatePosition = () => {
-      const anchorRect = buttonRef.current?.getBoundingClientRect();
-      const panelRect = panelRef.current?.getBoundingClientRect();
-      if (!anchorRect || !panelRect) return;
-
-      const viewportWidth = viewport.width || document.documentElement.clientWidth;
-      const viewportHeight =
-        viewport.height || document.documentElement.clientHeight;
-      const margin = 12;
-      const width = Math.min(
-        panelRect.width || 336,
-        Math.max(180, viewportWidth - margin * 2),
-      );
-
-      let left = anchorRect.right - width;
-      left = Math.min(
-        Math.max(left, margin),
-        Math.max(margin, viewportWidth - width - margin),
-      );
-
-      let top = anchorRect.bottom + 8;
-      if (top + panelRect.height > viewportHeight - margin) {
-        top = anchorRect.top - panelRect.height - 8;
-      }
-      top = Math.min(
-        Math.max(top, margin),
-        Math.max(margin, viewportHeight - panelRect.height - margin),
-      );
-
-      setPosition({
-        top: viewport.offsetTop + top,
-        left: viewport.offsetLeft + left,
-      });
-    };
-
-    updatePosition();
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
-
-    return () => {
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
-    };
-  }, [open, viewport]);
-
-  useEffect(() => {
-    if (!open) return;
-
-    const frame = requestAnimationFrame(() => {
-      panelRef.current
-        ?.querySelector<HTMLElement>("select, button")
-        ?.focus({ preventScroll: true });
-    });
-
-    return () => cancelAnimationFrame(frame);
-  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -148,21 +137,11 @@ export function ShareNote({
       setOpen(false);
     };
 
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      setOpen(false);
-      buttonRef.current?.focus({ preventScroll: true });
-    };
-
     document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-
     return () => {
       document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [open]);
+  }, [open, setOpen]);
 
   async function createLink() {
     if (busy) return;
@@ -232,37 +211,39 @@ export function ShareNote({
 
   return (
     <>
-      <Button
-        ref={buttonRef}
-        type="button"
-        variant="outline"
-        size="sm"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={open ? panelId : undefined}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <Share2Icon aria-hidden />
-        Share
-      </Button>
+      {trigger ? (
+        <Button
+          ref={buttonRef}
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          onClick={() => setOpen(!open)}
+        >
+          <Share2Icon aria-hidden />
+          Share
+        </Button>
+      ) : null}
 
       {open &&
         typeof document !== "undefined" &&
         createPortal(
-          <div
+          <ScrollSlider
+            as="div"
             ref={panelRef}
             id={panelId}
             role="dialog"
             aria-label={`Share ${noteTitle || "note"}`}
+            aria-modal="true"
             data-share-panel=""
+            data-focus-trap=""
             className="note-preview-enter fixed z-[80] overflow-y-auto overscroll-contain rounded-2xl border border-border bg-popover/95 p-4 text-popover-foreground shadow-xl backdrop-blur-sm"
             style={{
+              ...style,
               position: "fixed",
-              top: position?.top ?? 0,
-              left: position?.left ?? 0,
-              width: Math.min(336, Math.max(180, viewport.width - 24)),
-              maxHeight: Math.max(180, viewport.height - 24),
-              visibility: position ? "visible" : "hidden",
+              visibility: ready ? "visible" : "hidden",
             }}
           >
             <div className="flex items-start justify-between gap-3">
@@ -278,10 +259,7 @@ export function ShareNote({
                 size="icon"
                 className="size-7 shrink-0"
                 aria-label="Close share options"
-                onClick={() => {
-                  setOpen(false);
-                  buttonRef.current?.focus({ preventScroll: true });
-                }}
+                onClick={closeAndReturnFocus}
               >
                 <XIcon className="size-4" />
               </Button>
@@ -338,20 +316,20 @@ export function ShareNote({
 
             <div className="mt-3 space-y-1">
               <Label htmlFor={`${panelId}-expiry`}>Link expires</Label>
-              <select
+              <Select
                 id={`${panelId}-expiry`}
                 value={expiresIn}
                 onChange={(event) =>
                   setExpiresIn(event.target.value as ShareExpiry)
                 }
-                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-xs text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                className="text-xs"
               >
                 {SHARE_EXPIRIES.map((value) => (
                   <option key={value} value={value}>
                     {SHARE_EXPIRY_LABELS[value]}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             <div className="mt-4 flex gap-2">
@@ -387,7 +365,7 @@ export function ShareNote({
                 {error}
               </p>
             )}
-          </div>,
+          </ScrollSlider>,
           document.body,
         )}
     </>

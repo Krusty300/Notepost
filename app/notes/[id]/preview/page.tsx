@@ -12,6 +12,9 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/session";
 import { getNoteForShareToken } from "@/lib/share-links";
 
+// Share links can be revoked at any time, so the token check must run per request.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Note preview",
   robots: {

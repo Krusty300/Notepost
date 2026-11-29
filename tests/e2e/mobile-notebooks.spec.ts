@@ -1,10 +1,21 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  expect as baseExpect,
+  test,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 
 import {
+  chooseComboboxOption,
   createNote,
   createNotebook,
+  openFilterMenu,
   waitForNotesGrid,
 } from "./helpers";
+
+// WebKit mobile emulation and the API-backed setup are slow enough that the
+// default five-second assertion timeout produces false negatives here.
+const expect = baseExpect.configure({ timeout: 15_000 });
 
 test.use({
   hasTouch: true,
@@ -35,11 +46,13 @@ async function expectNoHorizontalOverflow(page: Page, label: string) {
 }
 
 async function expectTouchTarget(locator: Locator, label: string) {
+  // offset* ignores the popover's entry scale transform, which can still be
+  // running when WebKit measures the freshly opened filter menu.
   const metrics = await locator.evaluate((element) => {
-    const rect = element.getBoundingClientRect();
+    const target = element as HTMLElement;
     return {
-      width: Math.round(rect.width),
-      height: Math.round(rect.height),
+      width: target.offsetWidth,
+      height: target.offsetHeight,
     };
   });
 
@@ -69,6 +82,10 @@ async function expectInsideVisualViewport(page: Page, locator: Locator) {
 
 for (const viewport of VIEWPORTS) {
   test(`notebook controls fit a ${viewport.label}`, async ({ page }) => {
+    // WebKit mobile emulation is substantially slower than Chromium here, and
+    // the flow creates real notebook/note records through the API.
+    test.setTimeout(120_000);
+
     const stamp = `${Date.now()}-${viewport.width}`;
     const name = `Mobile ${stamp}`;
     const notebook = await createNotebook(page.request, name);
@@ -85,56 +102,72 @@ for (const viewport of VIEWPORTS) {
     await waitForNotesGrid(page);
     await expectNoHorizontalOverflow(page, viewport.label);
 
-    const chip = page.getByRole("button", {
+    const filterMenu = await openFilterMenu(page);
+    const chip = filterMenu.getByRole("button", {
       name: `Filter by notebook ${name}`,
     });
-    await expectTouchTarget(chip, "notebook filter chip");
+    await expectTouchTarget(chip, "notebook filter row");
     await chip.tap();
     await expect(chip).toHaveAttribute("aria-pressed", "true");
     await expectNoHorizontalOverflow(page, `${viewport.label} filtered`);
+    await page.keyboard.press("Escape");
 
-    const managerTrigger = page.getByRole("button", { name: "Manage notebooks" });
-    await expectTouchTarget(managerTrigger, "manage notebooks");
-    await managerTrigger.tap();
+    await page.getByRole("button", { name: "More actions" }).tap();
+    const menu = page.getByRole("dialog", { name: "More actions" });
+    await expect(menu).toBeVisible();
+    await menu.getByRole("link", { name: "Manage notebooks" }).click();
+    await expect(page).toHaveURL(/\/notes\/notebooks$/);
+    await expectNoHorizontalOverflow(page, `${viewport.label} manage page`);
 
-    const dialog = page.getByRole("dialog", { name: "Manage notebooks" });
+    const createTrigger = page.getByRole("button", { name: "New notebook" });
+    await expectTouchTarget(createTrigger, "new notebook trigger");
+    await createTrigger.tap();
+
+    const dialog = page.getByRole("dialog", { name: "New notebook" });
     await expect(dialog).toBeVisible();
     await expectInsideVisualViewport(page, dialog);
-    await expectNoHorizontalOverflow(page, `${viewport.label} manager`);
+    await expectNoHorizontalOverflow(page, `${viewport.label} form`);
     await expect
       .poll(async () =>
         page.evaluate(() => document.body.style.overflow === "hidden"),
       )
       .toBe(true);
 
-    const input = dialog.getByLabel("New notebook");
-    const add = dialog.getByRole("button", { name: "Add" });
+    const input = dialog.getByLabel("Notebook name");
+    const add = dialog.getByRole("button", { name: "Create notebook" });
     await expectTouchTarget(input, "new notebook name");
-    await expectTouchTarget(add, "add notebook");
+    await expectTouchTarget(add, "create notebook");
 
     const secondName = `Mobile new ${stamp}`;
     await input.fill(secondName);
     await add.tap();
-    await expect(dialog.locator("li").filter({ hasText: secondName })).toBeVisible();
-    await expectNoHorizontalOverflow(page, `${viewport.label} created notebook`);
-
-    await dialog.getByRole("button", { name: "Done" }).tap();
     await expect(dialog).toHaveCount(0);
+    await expect(
+      page.locator("[data-notebook-row]").filter({ hasText: secondName }),
+    ).toBeVisible();
+    await expectNoHorizontalOverflow(page, `${viewport.label} created notebook`);
     await expect
       .poll(async () =>
         page.evaluate(() => document.body.style.overflow !== "hidden"),
       )
       .toBe(true);
 
+    await page.goto("/notes");
+    await waitForNotesGrid(page);
     await page.getByRole("button", { name: "New note" }).tap();
-    const editorNotebook = page.getByLabel("Notebook", { exact: true });
+    const editorNotebook = page.getByRole("combobox", {
+      name: "Notebook",
+      exact: true,
+    });
     await expectTouchTarget(editorNotebook, "editor notebook select");
-    await editorNotebook.selectOption(notebook.id);
+    await chooseComboboxOption(page, editorNotebook, name);
     await page.getByRole("button", { name: "Collapse editor" }).tap();
 
-    await page
-      .getByRole("checkbox", { name: `Select ${note.title}` })
-      .check();
+    const noteCheckbox = page.getByRole("checkbox", {
+      name: `Select ${note.title}`,
+    });
+    await noteCheckbox.click();
+    await expect(noteCheckbox).toBeChecked();
     const bulkActions = page.getByRole("group", { name: "Bulk actions" });
     const bulkNotebook = bulkActions.getByRole("combobox", {
       name: "Notebook for selected notes",

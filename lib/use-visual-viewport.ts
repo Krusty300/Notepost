@@ -57,8 +57,12 @@ function subscribe(onChange: () => void) {
 
   const viewport = window.visualViewport;
   if (!viewport) {
-    window.addEventListener("resize", onChange);
-    return () => window.removeEventListener("resize", onChange);
+    const update = () => {
+      cachedSnapshot = readViewport();
+      onChange();
+    };
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
   }
 
   const update = () => {

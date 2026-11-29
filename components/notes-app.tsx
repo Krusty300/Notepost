@@ -23,83 +23,146 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   ClockIcon,
-  EllipsisIcon,
-  ImagePlusIcon,
-  LogOutIcon,
+  CopyIcon,
+  HistoryIcon,
   PencilIcon,
   PinIcon,
   PlusIcon,
   SearchIcon,
-  SettingsIcon,
+  Share2Icon,
   TagsIcon,
   Trash2Icon,
+  Undo2Icon,
   XIcon,
 } from "lucide-react";
 
 import { AppearanceControls } from "@/components/appearance-controls";
 import { CommandPalette } from "@/components/command-palette";
+import { FilterMenu } from "@/components/filter-menu";
 import { MarkdownPreview } from "@/components/markdown-preview";
+import {
+  NoteEditorControls,
+  type EditorMode,
+} from "@/components/note-editor-controls";
+import { NoteImageThumb } from "@/components/note-image-thumb";
+import { NoteActionsTrigger } from "@/components/note-actions-trigger";
+import { NoteHistory } from "@/components/note-history";
+import { NoteBulkSelect } from "@/components/note-bulk-select";
 import { NoteCardActions } from "@/components/note-card-actions";
+import {
+  NoteTitleLink,
+  type NotePreviewLinkHandlers,
+} from "@/components/note-title-link";
 import { NotePreview } from "@/components/note-preview";
 import { NotePropertiesPanel } from "@/components/note-properties-panel";
-import { NotebookManager } from "@/components/notebook-manager";
+import { NoteTagBadges } from "@/components/note-tag-badges";
+import { NotesActionsMenu } from "@/components/notes-actions-menu";
+import { OpenNoteButton } from "@/components/open-note-button";
+import { LinkDialog } from "@/components/link-dialog";
+import { ShareNote } from "@/components/share-note";
 import { ShortcutsHelp } from "@/components/shortcuts-help";
-import { TagManager } from "@/components/tag-manager";
+import { TagPicker } from "@/components/tag-picker";
+import {
+  RECURRENCE_OPTIONS,
+  SNOOZE_OPTIONS,
+  STATUS_OPTIONS,
+  PRIORITY_OPTIONS,
+} from "@/components/task-form-popover";
+import { TaskPropertyBadges } from "@/components/task-property-badges";
 import { ViewSwitcher } from "@/components/view-switcher";
+import {
+  BoardView,
+  CalendarView,
+  TableView,
+  type NoteFieldPatch,
+} from "@/components/workspace-views";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Combobox } from "@/components/ui/combobox";
+import { DateField, TimeField } from "@/components/ui/date-time-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ScrollSlider } from "@/components/ui/scroll-slider";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import { signOut } from "@/lib/auth-client";
 import {
-  PRIORITIES,
-  TASK_STATUSES,
-  formatDueLabel,
+  FIXED_RECURRENCES,
+  NOTE_KINDS,
+  NOTE_KIND_LABELS,
+  advanceRecurrence,
+  effectiveRemindAt,
+  formatTemporalLabel,
   isCompletedTask,
+  isNoteComplete,
+  isReminderNote,
   isReservedPropertyTag,
   isTaskNote,
   localDateTimeValue,
+  noteKindTag,
+  notePropertySummary,
   readNoteProperties,
+  resolveNoteKind,
   visibleTags,
+  writeKindPropertyTags,
   writePropertyTags,
+  type NoteKind,
   type NotePropertyPatch,
   type Priority,
+  type Recurrence,
+  type SnoozeDuration,
   type TaskStatus,
 } from "@/lib/note-properties";
+import {
+  bulkNotesResponseSchema,
+  noteResponseSchema,
+  notesPageResponseSchema,
+  readApiError,
+  readApiJson,
+  shareResponseSchema,
+} from "@/lib/api-response";
 import { beginMutation, endMutation } from "@/lib/mutations";
+import {
+  OVERLAY_SELECTOR,
+  hasShortcutBlockingOverlay,
+} from "@/lib/overlay-guards";
 import {
   ALLOWED_IMAGE_TYPES,
   MAX_IMAGE_BYTES,
   extractImageIds,
+  findImageReferenceSpans,
+  getImageAlt,
   imageUrl,
+  removeImageSpans,
+  restoreImageSpans,
+  setImageAlt,
   stripImageReferences,
+  type ImageReferenceSpan,
   type NoteImageMeta,
 } from "@/lib/images-shared";
 import {
+  NOTE_DELETED_EVENT,
+  NOTE_OPEN_DRAFT_EVENT,
+  NOTE_UPDATED_EVENT,
+  readEventDetail,
+} from "@/lib/note-events";
+import {
+  MAX_NOTE_CONTENT_LENGTH,
   NOTES_DRAFT_KEY,
   UNORGANIZED_NOTEBOOK,
   countWords,
+  formatExactDate,
   formatRelativeDate,
   notebookFilterValue,
   type BulkAction,
-  type BulkNotesResponse,
   type Note,
   type NoteSort,
   type Notebook,
-  type NotebookMutationResponse,
-  type NotebooksResponse,
-  type NotesPageResponse,
-  type TagEditResponse,
+  type Tag,
 } from "@/lib/notes-shared";
-import {
-  applyTagEdit as rewriteTags,
-  sameTag,
-  tagKey,
-  type TagEditMode,
-} from "@/lib/tag-manager";
+import { MAX_TAGS_PER_NOTE, tagKey } from "@/lib/tag-manager";
 import {
   NOTE_TEMPLATES,
   SLASH_COMMANDS,
@@ -118,11 +181,11 @@ import { useFocusTrap } from "@/lib/use-focus-trap";
 import { useVisualViewport } from "@/lib/use-visual-viewport";
 import {
   filterViewNotes,
+  groupReminderAgenda,
   groupViewNotes,
   sortViewNotes,
 } from "@/lib/view-filters";
 import {
-  VIEW_KIND_LABELS,
   VIEW_SORT_LABELS,
   VIEW_SORTS,
   createDefaultViewState,
@@ -132,7 +195,6 @@ import {
   type ViewKind,
   type ViewSort,
 } from "@/lib/view-store";
-
 type NotesAppProps = {
   user: {
     id: string;
@@ -142,6 +204,7 @@ type NotesAppProps = {
   initialNotes: Note[];
   initialTags: string[];
   initialNotebooks: Notebook[];
+  initialTagDirectory: Tag[];
   initialNextCursor: string | null;
 };
 
@@ -153,17 +216,49 @@ type FormState = {
   notebookId: string | null;
 };
 
+type StagedImageRemoval = {
+  id: string;
+  spans: ImageReferenceSpan[];
+};
+
 type Draft = FormState & {
   editingId: string | null;
+  updatedAt?: string | null;
+  stagedImageRemovals?: StagedImageRemoval[];
 };
+
+type RecoveredDraftState =
+  | { kind: "recovered" }
+  | { kind: "changed"; note: Note }
+  | { kind: "deleted" };
+
+function parseStagedImageRemovals(value: unknown): StagedImageRemoval[] {
+  if (!Array.isArray(value)) return [];
+
+  return value
+    .filter((item): item is StagedImageRemoval => {
+      if (!item || typeof item !== "object") return false;
+      const candidate = item as Partial<StagedImageRemoval>;
+      return (
+        typeof candidate.id === "string" &&
+        Array.isArray(candidate.spans) &&
+        candidate.spans.every(
+          (span) =>
+            span &&
+            typeof span.start === "number" &&
+            Number.isFinite(span.start) &&
+            typeof span.text === "string",
+        )
+      );
+    })
+    .slice(0, 20);
+}
 
 type Toast = {
   message: string;
   actionLabel?: string;
   onAction?: () => void;
 };
-
-type EditorMode = "write" | "preview" | "split";
 
 type SelectedNoteSnapshot = {
   note: Note;
@@ -180,13 +275,19 @@ const DELETE_DELAY_MS = 6000;
 const TOAST_DURATION_MS = 5500;
 const SEARCH_DEBOUNCE_MS = 300;
 const INITIAL_QUERY_KEY = "pinned|0|||";
-const GRID_XS_BREAKPOINT = 360;
+const GRID_XS_BREAKPOINT = 520;
 const GRID_MD_BREAKPOINT = 768;
 const GRID_XL_BREAKPOINT = 1280;
 const VIRTUAL_OVERSCAN_ROWS = 3;
 // 24rem card + a 1rem row gutter. The virtualizer measures each row after mount,
 // but a close estimate keeps the first paint steady while cards hydrate.
 const NOTE_ROW_ESTIMATE = 400;
+
+const FORMAT_SHORTCUTS: Record<string, string> = {
+  bold: "Control+B Meta+B",
+  italic: "Control+I Meta+I",
+  link: "Control+K Meta+K",
+};
 
 const FORMAT_ACTIONS = [
   {
@@ -296,6 +397,15 @@ const emptyForm: FormState = {
   notebookId: null,
 };
 
+const INLINE_RECURRENCE_OPTIONS = RECURRENCE_OPTIONS.filter(
+  (option) => option.value !== "custom",
+);
+
+const BULK_KIND_OPTIONS = NOTE_KINDS.map((kind) => ({
+  value: kind,
+  label: NOTE_KIND_LABELS[kind],
+}));
+
 const VIEW_API_SORTS: Record<ViewSort, NoteSort> = {
   pinned: "pinned",
   updated: "updated",
@@ -304,15 +414,14 @@ const VIEW_API_SORTS: Record<ViewSort, NoteSort> = {
   due: "updated",
   priority: "updated",
   status: "updated",
+  notebook: "updated",
+  tags: "updated",
 };
 
-function readApiError(data: unknown, fallback: string) {
-  if (data && typeof data === "object" && "error" in data) {
-    const message = (data as { error?: unknown }).error;
-    if (typeof message === "string" && message.trim()) return message;
-  }
-  return fallback;
-}
+const SORT_COMBOBOX_OPTIONS = VIEW_SORTS.map((option) => ({
+  value: option,
+  label: VIEW_SORT_LABELS[option],
+}));
 
 function parseTags(value: string) {
   return Array.from(
@@ -336,9 +445,11 @@ function splitNoteTags(tags: string[]) {
 }
 
 function mergeFormTags(form: FormState) {
-  const reserved = writePropertyTags(form.propertyTags, {});
-  const seen = new Set(reserved.map(tagKey));
-  const tags = [...reserved];
+  const withKind = writePropertyTags(form.propertyTags, {
+    kind: resolveNoteKind(form.propertyTags),
+  });
+  const seen = new Set(withKind.map(tagKey));
+  const tags = [...withKind];
 
   for (const tag of parseTags(form.tags)) {
     if (isReservedPropertyTag(tag) || seen.has(tagKey(tag))) continue;
@@ -405,6 +516,7 @@ export function NotesApp({
   initialNotes,
   initialTags,
   initialNotebooks,
+  initialTagDirectory,
   initialNextCursor,
 }: NotesAppProps) {
   const router = useRouter();
@@ -414,6 +526,9 @@ export function NotesApp({
   const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
   const [form, setForm] = useState<FormState>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const editingNote = editingId
+    ? (notes.find((note) => note.id === editingId) ?? null)
+    : null;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [pinnedOnly, setPinnedOnly] = useState(false);
@@ -424,11 +539,16 @@ export function NotesApp({
   );
   const [actionsAnchor, setActionsAnchor] = useState<HTMLElement | null>(null);
   const [actionsAutoFocus, setActionsAutoFocus] = useState(false);
+  const actionsMenuId = useId();
+  const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [previewNoteId, setPreviewNoteId] = useState<string | null>(null);
   const [previewAnchor, setPreviewAnchor] = useState<HTMLElement | null>(null);
   const [previewAutoFocus, setPreviewAutoFocus] = useState(false);
+  const [previewFromCalendar, setPreviewFromCalendar] = useState(false);
+  const [previewOpenedByFocus, setPreviewOpenedByFocus] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkTag, setBulkTag] = useState("");
+  const [bulkKind, setBulkKind] = useState<NoteKind | "">("");
   const [bulkNotebook, setBulkNotebook] = useState("");
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -438,19 +558,32 @@ export function NotesApp({
   const [draftReady, setDraftReady] = useState(false);
   const [draftSaved, setDraftSaved] = useState(true);
   const [uploadingImage, setUploadingImage] = useState(false);
-  const [removingImageId, setRemovingImageId] = useState<string | null>(null);
+  const [stagedImageRemovals, setStagedImageRemovals] = useState<
+    StagedImageRemoval[]
+  >([]);
   const [imageDragActive, setImageDragActive] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [tagManagerOpen, setTagManagerOpen] = useState(false);
-  const [tagManagerBusy, setTagManagerBusy] = useState(false);
-  const [tagManagerError, setTagManagerError] = useState<string | null>(null);
-  const [notebookManagerOpen, setNotebookManagerOpen] = useState(false);
-  const [notebookManagerBusy, setNotebookManagerBusy] = useState(false);
-  const [notebookManagerError, setNotebookManagerError] = useState<string | null>(
-    null,
-  );
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const actionsMenuTriggerRef = useRef<HTMLButtonElement>(null);
+  const paletteReturnFocusRef = useRef<HTMLElement | null>(null);
+  const shortcutsReturnFocusRef = useRef<HTMLElement | null>(null);
   const [slashQuery, setSlashQuery] = useState<SlashQuery | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
+  const slashQueryKeyRef = useRef<string | null>(null);
+  const [linkDialog, setLinkDialog] = useState<{
+    label: string;
+    start: number;
+    end: number;
+  } | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareActive, setShareActive] = useState(false);
+  const [shareExpiresAt, setShareExpiresAt] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [draftBaseUpdatedAt, setDraftBaseUpdatedAt] = useState<string | null>(
+    null,
+  );
+  const [recoveredDraft, setRecoveredDraft] =
+    useState<RecoveredDraftState | null>(null);
   const [gridScrollMargin, setGridScrollMargin] = useState(0);
   const gridColumns = useSyncExternalStore(
     subscribeToViewport,
@@ -489,6 +622,19 @@ export function NotesApp({
   const visibleAvailableTags = useMemo(
     () => availableTags.filter((tag) => !isReservedPropertyTag(tag)),
     [availableTags],
+  );
+
+  // Directory tags are the suggestions for the editor and bulk tag fields.
+  // Note tags are merged in so a newly used tag appears before a page reload.
+  const pickerTags = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...initialTagDirectory.map((tag) => tag.name),
+          ...visibleAvailableTags,
+        ]),
+      ).sort((left, right) => left.localeCompare(right)),
+    [initialTagDirectory, visibleAvailableTags],
   );
 
   const setSearch = useCallback(
@@ -543,13 +689,17 @@ export function NotesApp({
   const searchRef = useRef<HTMLInputElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const contentRef = useRef<HTMLTextAreaElement>(null);
-  const imageInputRef = useRef<HTMLInputElement>(null);
   const editorRef = useRef<HTMLElement>(null);
+  const editorErrorRef = useRef<HTMLDivElement>(null);
+  const editorShareButtonRef = useRef<HTMLButtonElement>(null);
+  const editorHistoryButtonRef = useRef<HTMLButtonElement>(null);
   const drawerToggleRef = useRef<HTMLButtonElement>(null);
   const touchStartYRef = useRef<number | null>(null);
   const deleteTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const bulkDeleteTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastQueueRef = useRef<Toast[]>([]);
+  const toastStateRef = useRef<Toast | null>(null);
   const toastRef = useRef<HTMLDivElement>(null);
   const toastActionRef = useRef<HTMLButtonElement>(null);
   const toastReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -557,15 +707,26 @@ export function NotesApp({
   const previewOpenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressPreviewFocusRef = useRef(false);
+  const suppressPreviewFocusTimer = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   const actionsTriggerRef = useRef<HTMLElement | null>(null);
-  const actionsOpenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const actionsCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestIdRef = useRef(0);
+  const draftRestoreGenerationRef = useRef(0);
   const mutationVersionRef = useRef(0);
   const pinRequestsRef = useRef(new Map<string, number>());
   const hasMounted = useRef(false);
+  const previousViewKindRef = useRef(viewState.kind);
   const slashListId = useId();
   const taskGroupId = useId();
+  const agendaGroupId = useId();
+  const [agendaTick, setAgendaTick] = useState(0);
+
+  // Refresh urgency labels as time passes, without recomputing on every render.
+  useEffect(() => {
+    const timer = setInterval(() => setAgendaTick((tick) => tick + 1), 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const clearDraft = useCallback(() => {
     try {
@@ -584,6 +745,7 @@ export function NotesApp({
       clearTimeout(toastTimer.current);
       toastTimer.current = null;
     }
+    toastStateRef.current = null;
     setToast(null);
   }, []);
 
@@ -591,27 +753,36 @@ export function NotesApp({
 
   const showToast = useCallback(
     (next: Toast) => {
+      // Never replace an Undo affordance with a quieter confirmation. Queue
+      // the second message until the reversible action is resolved.
+      if (toastStateRef.current?.actionLabel) {
+        toastQueueRef.current.push(next);
+        return;
+      }
+
       if (toastTimer.current) clearTimeout(toastTimer.current);
 
       toastReturnFocusRef.current =
         document.activeElement instanceof HTMLElement
           ? document.activeElement
           : null;
+      toastStateRef.current = next;
       setToast(next);
-      toastTimer.current = setTimeout(hideToast, TOAST_DURATION_MS);
+      toastTimer.current = setTimeout(
+        hideToast,
+        next.actionLabel ? DELETE_DELAY_MS : TOAST_DURATION_MS,
+      );
     },
     [hideToast],
   );
 
-  const openTagManager = useCallback(() => {
-    setTagManagerError(null);
-    setTagManagerOpen(true);
-  }, []);
-
-  const openNotebookManager = useCallback(() => {
-    setNotebookManagerError(null);
-    setNotebookManagerOpen(true);
-  }, []);
+  useEffect(() => {
+    if (toast !== null) return;
+    const next = toastQueueRef.current.shift();
+    if (!next) return;
+    const frame = requestAnimationFrame(() => showToast(next));
+    return () => cancelAnimationFrame(frame);
+  }, [toast, showToast]);
 
   useEffect(() => {
     if (toast?.actionLabel) {
@@ -626,20 +797,46 @@ export function NotesApp({
     previewCloseTimer.current = null;
   }, []);
 
+  const suppressPreviewFocus = useCallback(() => {
+    if (suppressPreviewFocusTimer.current) {
+      clearTimeout(suppressPreviewFocusTimer.current);
+    }
+    suppressPreviewFocusRef.current = true;
+    suppressPreviewFocusTimer.current = setTimeout(() => {
+      suppressPreviewFocusTimer.current = null;
+      suppressPreviewFocusRef.current = false;
+    }, 0);
+  }, []);
+
+  const clearSuppressPreviewFocusTimer = useCallback(() => {
+    if (suppressPreviewFocusTimer.current) {
+      clearTimeout(suppressPreviewFocusTimer.current);
+    }
+    suppressPreviewFocusTimer.current = null;
+    suppressPreviewFocusRef.current = false;
+  }, []);
+
   const closePreview = useCallback(() => {
     clearPreviewTimers();
+    // A focus-trapped preview restores focus to its title link on unmount.
+    // Suppress that focus burst so dismissal cannot immediately reopen it.
+    suppressPreviewFocus();
     setPreviewNoteId(null);
     setPreviewAnchor(null);
     setPreviewAutoFocus(false);
-  }, [clearPreviewTimers]);
+    setPreviewFromCalendar(false);
+    setPreviewOpenedByFocus(false);
+  }, [clearPreviewTimers, suppressPreviewFocus]);
 
   const openPreview = useCallback(
     (note: Note, anchor: HTMLElement, autoFocus = false) => {
       clearPreviewTimers();
-      if (drawerOpen) return;
+      if (drawerOpen || suppressPreviewFocusRef.current) return;
       setPreviewAnchor(anchor);
       setPreviewNoteId(note.id);
       setPreviewAutoFocus(autoFocus);
+      setPreviewFromCalendar(Boolean(anchor.closest("[data-view-calendar]")));
+      setPreviewOpenedByFocus(true);
     },
     [clearPreviewTimers, drawerOpen],
   );
@@ -647,12 +844,14 @@ export function NotesApp({
   const schedulePreviewOpen = useCallback(
     (note: Note, anchor: HTMLElement) => {
       clearPreviewTimers();
-      if (drawerOpen) return;
+      if (drawerOpen || suppressPreviewFocusRef.current) return;
       previewOpenTimer.current = setTimeout(() => {
         previewOpenTimer.current = null;
         setPreviewAnchor(anchor);
         setPreviewNoteId(note.id);
         setPreviewAutoFocus(false);
+        setPreviewFromCalendar(Boolean(anchor.closest("[data-view-calendar]")));
+        setPreviewOpenedByFocus(false);
       }, 300);
     },
     [clearPreviewTimers, drawerOpen],
@@ -676,81 +875,84 @@ export function NotesApp({
       setPreviewNoteId(null);
       setPreviewAnchor(null);
       setPreviewAutoFocus(false);
+      setPreviewFromCalendar(false);
+      setPreviewOpenedByFocus(false);
     }, 140);
   }, []);
 
   const returnFocusToPreview = useCallback(() => {
-    suppressPreviewFocusRef.current = true;
+    suppressPreviewFocus();
     previewAnchor?.focus({ preventScroll: true });
-    setTimeout(() => {
-      suppressPreviewFocusRef.current = false;
-    }, 0);
-  }, [previewAnchor]);
+  }, [previewAnchor, suppressPreviewFocus]);
 
-  const clearActionsTimers = useCallback(() => {
-    if (actionsOpenTimer.current) clearTimeout(actionsOpenTimer.current);
-    if (actionsCloseTimer.current) clearTimeout(actionsCloseTimer.current);
-    actionsOpenTimer.current = null;
-    actionsCloseTimer.current = null;
-  }, []);
+  // Shared by the note card and every workspace view so title links open the
+  // same hover/focus preview no matter how the notes are presented.
+  const previewLinkHandlers: NotePreviewLinkHandlers = useMemo(
+    () => ({
+      onHover: (note, anchor) => schedulePreviewOpen(note, anchor),
+      onFocus: (note, anchor) =>
+        openPreview(note, anchor, anchor.matches(":focus-visible")),
+      onClose: schedulePreviewClose,
+      onNavigate: closePreview,
+    }),
+    [closePreview, openPreview, schedulePreviewClose, schedulePreviewOpen],
+  );
 
   const closeActions = useCallback(() => {
-    clearActionsTimers();
     setExpandedActionsId(null);
     setActionsAnchor(null);
     setActionsAutoFocus(false);
-  }, [clearActionsTimers]);
+  }, []);
 
   const showActions = useCallback(
     (note: Note, anchor: HTMLElement, autoFocus = false) => {
-      clearActionsTimers();
       if (drawerOpen) return;
+      closePreview();
+      actionsTriggerRef.current = anchor;
       setActionsAnchor(anchor);
       setExpandedActionsId(note.id);
       setActionsAutoFocus(autoFocus);
     },
-    [clearActionsTimers, drawerOpen],
+    [closePreview, drawerOpen],
   );
 
-  const scheduleActionsOpen = useCallback(
+  const toggleActions = useCallback(
     (note: Note, anchor: HTMLElement) => {
-      clearActionsTimers();
       if (drawerOpen) return;
-      actionsOpenTimer.current = setTimeout(() => {
-        actionsOpenTimer.current = null;
-        setActionsAnchor(anchor);
-        setExpandedActionsId(note.id);
-        setActionsAutoFocus(false);
-      }, 180);
+      if (expandedActionsId === note.id) {
+        closeActions();
+        anchor.focus({ preventScroll: true });
+        return;
+      }
+      showActions(note, anchor, true);
     },
-    [clearActionsTimers, drawerOpen],
+    [closeActions, drawerOpen, expandedActionsId, showActions],
   );
-
-  const cancelActionsClose = useCallback(() => {
-    if (actionsCloseTimer.current) {
-      clearTimeout(actionsCloseTimer.current);
-      actionsCloseTimer.current = null;
-    }
-  }, []);
-
-  const scheduleActionsClose = useCallback(() => {
-    if (actionsOpenTimer.current) {
-      clearTimeout(actionsOpenTimer.current);
-      actionsOpenTimer.current = null;
-    }
-    if (actionsCloseTimer.current) clearTimeout(actionsCloseTimer.current);
-    actionsCloseTimer.current = setTimeout(() => {
-      actionsCloseTimer.current = null;
-      setExpandedActionsId(null);
-      setActionsAnchor(null);
-      setActionsAutoFocus(false);
-    }, 140);
-  }, []);
 
   const returnFocusToActions = useCallback(() => {
-    const target = actionsTriggerRef.current ?? actionsAnchor;
-    target?.focus({ preventScroll: true });
-  }, [actionsAnchor]);
+    const trigger = actionsTriggerRef.current;
+    if (trigger?.isConnected) {
+      trigger.focus({ preventScroll: true });
+      return;
+    }
+    const noteId = actionsNote?.id;
+    const liveTrigger = noteId
+      ? document.querySelector<HTMLElement>(
+          `[data-note-actions-trigger][data-note-id="${noteId}"]`,
+        )
+      : null;
+    const target = liveTrigger ?? actionsAnchor;
+    if (target instanceof HTMLElement && target.isConnected) {
+      target.focus({ preventScroll: true });
+    }
+  }, [actionsAnchor, actionsNote]);
+
+  useEffect(() => {
+    if (previousViewKindRef.current === viewState.kind) return;
+    previousViewKindRef.current = viewState.kind;
+    closePreview();
+    closeActions();
+  }, [closeActions, closePreview, viewState.kind]);
 
   const openDrawer = useCallback(() => {
     closePreview();
@@ -783,12 +985,47 @@ export function NotesApp({
     }
   }, [activeNotebook, closeActions, closePreview, editingId]);
 
+  const openNoteKind = useCallback(
+    (kind: NoteKind = "note") => {
+      if (kind === "note") {
+        openDrawer();
+        return;
+      }
+
+      closePreview();
+      closeActions();
+      setEditingId(null);
+      setDraftBaseUpdatedAt(null);
+      setRecoveredDraft(null);
+      setStagedImageRemovals([]);
+      setForm({
+        ...emptyForm,
+        propertyTags: [noteKindTag(kind)],
+        notebookId:
+          activeNotebook && activeNotebook !== UNORGANIZED_NOTEBOOK
+            ? activeNotebook
+            : null,
+      });
+      openDrawer();
+    },
+    [activeNotebook, closeActions, closePreview, openDrawer],
+  );
+
   const closeDrawer = useCallback(() => {
+    slashQueryKeyRef.current = null;
+    setSlashQuery(null);
+    setSlashIndex(0);
     setDrawerOpen(false);
     drawerToggleRef.current?.focus();
   }, []);
 
   const markDraftDirty = useCallback(() => setDraftSaved(false), []);
+
+  // Keep editor errors in the modal's tab order instead of leaving them in a
+  // page-level banner behind the drawer.
+  useEffect(() => {
+    if (drawerOpen && error) editorErrorRef.current?.focus();
+  }, [drawerOpen, error]);
 
   const handleDrawerTouchStart = useCallback((event: React.TouchEvent) => {
     touchStartYRef.current = event.touches[0]?.clientY ?? null;
@@ -807,8 +1044,9 @@ export function NotesApp({
     [closeDrawer],
   );
 
-  // Restore an in-progress note after a refresh.
-  useEffect(() => {
+  // Restore an in-progress note after a refresh or a panel Edit handoff.
+  const restoreDraft = useCallback(() => {
+    const generation = ++draftRestoreGenerationRef.current;
     let restored: Draft | null = null;
 
     try {
@@ -837,6 +1075,11 @@ export function NotesApp({
               typeof parsed.editingId === "string" ? parsed.editingId : null,
             notebookId:
               typeof parsed.notebookId === "string" ? parsed.notebookId : null,
+            stagedImageRemovals: parseStagedImageRemovals(
+              parsed.stagedImageRemovals,
+            ),
+            updatedAt:
+              typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
           };
         }
       }
@@ -844,7 +1087,9 @@ export function NotesApp({
       clearDraft();
     }
 
-    queueMicrotask(() => {
+    void (async () => {
+      if (generation !== draftRestoreGenerationRef.current) return;
+
       if (restored) {
         setForm({
           title: restored.title,
@@ -854,12 +1099,50 @@ export function NotesApp({
           notebookId: restored.notebookId,
         });
         setEditingId(restored.editingId);
+        setStagedImageRemovals(restored.stagedImageRemovals ?? []);
+        setDraftBaseUpdatedAt(restored.updatedAt ?? null);
         setDrawerOpen(true);
         setDraftSaved(true);
+        setRecoveredDraft({ kind: "recovered" });
+
+        // Verify the note before letting autosave treat the draft as current.
+        if (restored.editingId) {
+          try {
+            const response = await fetch(`/api/notes/${restored.editingId}`);
+            if (generation !== draftRestoreGenerationRef.current) return;
+            if (response.status === 404) {
+              setEditingId(null);
+              setDraftBaseUpdatedAt(null);
+              setRecoveredDraft({ kind: "deleted" });
+            } else if (response.ok) {
+              const note = await readApiJson(
+                response,
+                noteResponseSchema,
+                "Could not verify the restored note.",
+              );
+              setNotes((current) =>
+                current.some((item) => item.id === note.id)
+                  ? current.map((item) => (item.id === note.id ? note : item))
+                  : [note, ...current],
+              );
+              if (note.updatedAt !== restored.updatedAt) {
+                setRecoveredDraft({ kind: "changed", note });
+              }
+            }
+          } catch {
+            // The draft is still restored; we just cannot verify the source.
+          }
+        }
       }
-      setDraftReady(true);
-    });
+      if (generation === draftRestoreGenerationRef.current) {
+        setDraftReady(true);
+      }
+    })();
   }, [clearDraft]);
+
+  useEffect(() => {
+    restoreDraft();
+  }, [restoreDraft]);
 
   // Autosave the active form so drafts survive a refresh.
   useEffect(() => {
@@ -875,7 +1158,12 @@ export function NotesApp({
 
       try {
         if (hasContent) {
-          const draft: Draft = { ...form, editingId };
+          const draft: Draft = {
+            ...form,
+            editingId,
+            updatedAt: draftBaseUpdatedAt,
+            stagedImageRemovals,
+          };
           localStorage.setItem(NOTES_DRAFT_KEY, JSON.stringify(draft));
         } else {
           localStorage.removeItem(NOTES_DRAFT_KEY);
@@ -888,7 +1176,7 @@ export function NotesApp({
     }, 300);
 
     return () => clearTimeout(timeout);
-  }, [form, editingId, draftReady]);
+  }, [form, editingId, draftReady, draftBaseUpdatedAt, stagedImageRemovals]);
 
   useEffect(() => {
     return () => {
@@ -896,9 +1184,9 @@ export function NotesApp({
       // undo window would leave "deleted" notes behind on the server.
       if (toastTimer.current) clearTimeout(toastTimer.current);
       clearPreviewTimers();
-      clearActionsTimers();
+      clearSuppressPreviewFocusTimer();
     };
-  }, [clearPreviewTimers, clearActionsTimers]);
+  }, [clearPreviewTimers, clearSuppressPreviewFocusTimer]);
 
   const effectiveTags = useMemo(
     () => activeTags.filter((tag) => visibleAvailableTags.includes(tag)),
@@ -908,6 +1196,26 @@ export function NotesApp({
   const tagFilterLabel = effectiveTags.map((tag) => `#${tag}`).join(" + ");
   const notebooksById = useMemo(
     () => new Map(notebooks.map((notebook) => [notebook.id, notebook])),
+    [notebooks],
+  );
+  const editorNotebookOptions = useMemo(
+    () => [
+      { value: "", label: "Unorganized" },
+      ...notebooks.map((notebook) => ({
+        value: notebook.id,
+        label: notebook.name,
+      })),
+    ],
+    [notebooks],
+  );
+  const bulkNotebookOptions = useMemo(
+    () => [
+      { value: UNORGANIZED_NOTEBOOK, label: "Unorganized" },
+      ...notebooks.map((notebook) => ({
+        value: notebook.id,
+        label: notebook.name,
+      })),
+    ],
     [notebooks],
   );
   const activeNotebookFilter = notebooksById.has(activeNotebook)
@@ -928,33 +1236,94 @@ export function NotesApp({
       viewState.filters.priorities.length > 0 ||
       Boolean(viewState.filters.range?.from || viewState.filters.range?.to),
   );
+  const hiddenCompletedCount =
+    viewState.kind === "tasks" && !viewState.filters.includeCompleted
+      ? notes.filter(
+          (note) =>
+            isTaskNote(note.tags) &&
+            isCompletedTask(readNoteProperties(note.tags)),
+        ).length
+      : 0;
   const slashOptions = useMemo(
     () => (slashQuery ? filterSlashCommands(slashQuery.query) : []),
     [slashQuery],
   );
 
+  const viewNoteKind: NoteKind | null =
+    viewState.kind === "tasks"
+      ? "task"
+      : viewState.kind === "reminders"
+        ? "reminder"
+        : null;
   const visibleNotes = useMemo(() => {
     const base = pinnedOnly
       ? notes.filter((note) => note.pinned)
       : notes;
-    return sortViewNotes(filterViewNotes(base, viewState.filters), viewState.sort);
-  }, [notes, pinnedOnly, viewState.filters, viewState.sort]);
+    return sortViewNotes(
+      filterViewNotes(base, viewState.filters, {
+        hideCompleted: viewState.kind === "tasks",
+        kind: viewNoteKind ?? undefined,
+      }),
+      viewState.sort,
+    );
+  }, [
+    notes,
+    pinnedOnly,
+    viewNoteKind,
+    viewState.filters,
+    viewState.kind,
+    viewState.sort,
+  ]);
   const taskNotes = useMemo(
     () => visibleNotes.filter((note) => isTaskNote(note.tags)),
     [visibleNotes],
   );
+  const reminderNotes = useMemo(
+    () => visibleNotes.filter((note) => isReminderNote(note.tags)),
+    [visibleNotes],
+  );
+  // Bulk selection follows what the active view actually renders. Kind-specific
+  // views expose only their own notes, and the calendar exposes scheduled notes.
+  const selectableNotes = useMemo(() => {
+    switch (viewState.kind) {
+      case "tasks":
+      case "board":
+        return taskNotes;
+      case "reminders":
+        return reminderNotes;
+      case "calendar":
+        return visibleNotes.filter((note) => {
+          const properties = readNoteProperties(note.tags);
+          return Boolean(
+            properties.kind === "reminder"
+              ? effectiveRemindAt(properties)
+              : properties.due?.value,
+          );
+        });
+      default:
+        return visibleNotes;
+    }
+  }, [reminderNotes, taskNotes, viewState.kind, visibleNotes]);
+  const reminderAgenda = useMemo(() => {
+    void agendaTick;
+    return groupReminderAgenda(reminderNotes);
+  }, [agendaTick, reminderNotes]);
   const taskGroups = useMemo(
     () => groupViewNotes(taskNotes, viewState.groupBy, notebooks),
     [notebooks, taskNotes, viewState.groupBy],
   );
   const rowCount = Math.ceil(visibleNotes.length / gridColumns);
+  const noteRowEstimate =
+    viewState.density === "dense"
+      ? Math.round(NOTE_ROW_ESTIMATE * 0.75)
+      : NOTE_ROW_ESTIMATE;
 
   const virtualizer = useWindowVirtualizer<HTMLDivElement>({
     count: rowCount,
     enabled: gridReady && rowCount > 0,
     overscan: VIRTUAL_OVERSCAN_ROWS,
     scrollMargin: gridScrollMargin,
-    estimateSize: () => NOTE_ROW_ESTIMATE,
+    estimateSize: () => noteRowEstimate,
     getItemKey: (index) => visibleNotes[index * gridColumns]?.id ?? index,
   });
 
@@ -993,8 +1362,12 @@ export function NotesApp({
   }, [updateViewFilters]);
 
   const selectWorkspaceView = useCallback(
-    (kind: ViewKind) => setWorkspaceViewKind(kind),
-    [setWorkspaceViewKind],
+    (kind: ViewKind) => {
+      closePreview();
+      closeActions();
+      setWorkspaceViewKind(kind);
+    },
+    [closeActions, closePreview, setWorkspaceViewKind],
   );
 
   useEffect(() => {
@@ -1030,13 +1403,16 @@ export function NotesApp({
         });
 
         if (!response.ok) {
-          const data = (await response.json().catch(() => ({}))) as {
-            error?: string;
-          };
-          throw new Error(data.error ?? "Could not load notes.");
+          throw new Error(
+            await readApiError(response, "Could not load notes."),
+          );
         }
 
-        const data = (await response.json()) as NotesPageResponse;
+        const data = await readApiJson(
+          response,
+          notesPageResponseSchema,
+          "Could not load notes.",
+        );
         if (
           requestId !== requestIdRef.current ||
           versionAtStart !== mutationVersionRef.current
@@ -1108,173 +1484,35 @@ export function NotesApp({
     void fetchNotesPage({ cursor: nextCursor, append: true });
   }, [fetchNotesPage, loading, loadingMore, nextCursor]);
 
-  const applyTagEdit = useCallback(
-    async (mode: TagEditMode, source: string, target: string) => {
-      const mutationId = beginMutation(
-        mode === "rename" ? "rename tag" : "merge tags",
+  const deleteStagedImages = useCallback(
+    async (savedNoteId?: string) => {
+      const ids = Array.from(
+        new Set(stagedImageRemovals.map((removal) => removal.id)),
       );
-      setTagManagerBusy(true);
-      setTagManagerError(null);
+      if (ids.length === 0) return;
 
-      try {
-        const response = await fetch("/api/notes/tags", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode, source, target }),
-        });
-
-        if (!response.ok) {
-          const data = (await response.json().catch(() => ({}))) as {
-            error?: string;
-          };
-          throw new Error(data.error ?? "Could not update the tag.");
-        }
-
-        const data = (await response.json()) as TagEditResponse;
-        mutationVersionRef.current += 1;
-
-        setAvailableTags(data.tags);
-        setActiveTags((current) =>
-          Array.from(
-            new Set(
-              current.map((tag) => (sameTag(tag, source) ? target : tag)),
-            ),
-          ),
-        );
-        setNotes((current) =>
-          current.map((note) => ({
-            ...note,
-            tags: rewriteTags(note.tags, source, target),
-          })),
-        );
-        setForm((current) => ({
-          ...current,
-          tags: parseTags(
-            rewriteTags(parseTags(current.tags), source, target).join(", "),
-          ).join(", "),
-        }));
-        setBulkTag((current) => (sameTag(current, source) ? target : current));
-        setTagManagerOpen(false);
-
-        showToast({
-          message: `Tag ${mode === "rename" ? "renamed" : "merged"} — ${data.updated} note${data.updated === 1 ? "" : "s"} updated.`,
-        });
-      } catch (err) {
-        setTagManagerError(
-          err instanceof Error ? err.message : "Could not update the tag.",
-        );
-      } finally {
-        endMutation(mutationId);
-        setTagManagerBusy(false);
-      }
-    },
-    [setActiveTags, showToast],
-  );
-
-  const runNotebookMutation = useCallback(
-    async (
-      request: () => Promise<Response>,
-      fallback: string,
-      onSuccess: (data: NotebookMutationResponse | NotebooksResponse) => void,
-    ) => {
-      const mutationId = beginMutation("update notebooks");
-      setNotebookManagerBusy(true);
-      setNotebookManagerError(null);
-
-      try {
-        const response = await request();
-        const data = (await response.json().catch(() => ({}))) as
-          | (Partial<NotebookMutationResponse> & { error?: string })
-          | (Partial<NotebooksResponse> & { error?: string });
-
-        if (!response.ok) {
-          throw new Error(readApiError(data, fallback));
-        }
-        if (!Array.isArray(data.notebooks)) {
-          throw new Error("The notebook list was incomplete.");
-        }
-
-        onSuccess(data as NotebookMutationResponse | NotebooksResponse);
-      } catch (err) {
-        setNotebookManagerError(
-          err instanceof Error ? err.message : fallback,
-        );
-      } finally {
-        endMutation(mutationId);
-        setNotebookManagerBusy(false);
-      }
-    },
-    [],
-  );
-
-  const createNotebookAction = useCallback(
-    (name: string) => {
-      void runNotebookMutation(
-        () =>
-          fetch("/api/notebooks", {
-            method: "POST",
+      const noteId = savedNoteId ?? editingId;
+      let failed = 0;
+      for (const id of ids) {
+        try {
+          const response = await fetch(`/api/images/${id}`, {
+            method: "DELETE",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name }),
-          }),
-        "Could not create the notebook.",
-        (data) => {
-          setNotebooks(data.notebooks);
-          showToast({ message: `Notebook “${name}” created.` });
-        },
-      );
-    },
-    [runNotebookMutation, showToast],
-  );
-
-  const renameNotebookAction = useCallback(
-    (id: string, name: string) => {
-      void runNotebookMutation(
-        () =>
-          fetch(`/api/notebooks/${id}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name }),
-          }),
-        "Could not rename the notebook.",
-        (data) => {
-          setNotebooks(data.notebooks);
-          showToast({ message: `Notebook renamed to “${name}”.` });
-        },
-      );
-    },
-    [runNotebookMutation, showToast],
-  );
-
-  const deleteNotebookAction = useCallback(
-    (id: string) => {
-      const name = notebooksById.get(id)?.name ?? "Notebook";
-      void runNotebookMutation(
-        () => fetch(`/api/notebooks/${id}`, { method: "DELETE" }),
-        "Could not delete the notebook.",
-        (data) => {
-          setNotebooks(data.notebooks);
-          setNotes((current) =>
-            current.map((note) =>
-              note.notebookId === id ? { ...note, notebookId: null } : note,
-            ),
-          );
-          setActiveNotebook((current) => (current === id ? "" : current));
-          if (form.notebookId === id) {
-            setForm((current) => ({ ...current, notebookId: null }));
-          }
-          showToast({
-            message: `Notebook “${name}” deleted. Its notes are now Unorganized.`,
+            body: JSON.stringify(noteId ? { noteId } : {}),
           });
-        },
-      );
+          if (!response.ok) failed += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+
+      if (failed > 0) {
+        showToast({
+          message: "Note saved, but some removed images could not be unlinked.",
+        });
+      }
     },
-    [
-      form.notebookId,
-      notebooksById,
-      runNotebookMutation,
-      setActiveNotebook,
-      showToast,
-    ],
+    [editingId, showToast, stagedImageRemovals],
   );
 
   const persistNote = useCallback(async () => {
@@ -1307,13 +1545,14 @@ export function NotesApp({
       );
 
       if (!response.ok) {
-        const data = (await response.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(data.error ?? "Could not save the note.");
+        throw new Error(await readApiError(response, "Could not save the note."));
       }
 
-      const saved = (await response.json()) as Note;
+      const saved = await readApiJson(
+        response,
+        noteResponseSchema,
+        "Could not save the note.",
+      );
       mutationVersionRef.current += 1;
 
       setNotes((current) =>
@@ -1346,8 +1585,13 @@ export function NotesApp({
       ) {
         void fetchNotesPage();
       }
+      await deleteStagedImages(saved.id);
+      draftRestoreGenerationRef.current += 1;
       setForm(emptyForm);
       setEditingId(null);
+      setDraftBaseUpdatedAt(null);
+      setRecoveredDraft(null);
+      setStagedImageRemovals([]);
       setEditorMode("write");
       clearDraft();
       setDraftSaved(true);
@@ -1362,6 +1606,7 @@ export function NotesApp({
     activeNotebookFilter,
     clearDraft,
     closeDrawer,
+    deleteStagedImages,
     editingId,
     fetchNotesPage,
     form,
@@ -1395,7 +1640,14 @@ export function NotesApp({
   );
 
   const updateSlashQuery = useCallback((value: string, caret: number) => {
-    setSlashQuery(findSlashQuery(value, caret));
+    const next = findSlashQuery(value, caret);
+    const nextKey = next ? `${next.start}:${next.end}:${next.query}` : null;
+    // Caret/selection events fire for navigation keys too. Only reset the
+    // highlighted command when the token itself changes, so ArrowDown still
+    // moves through the menu.
+    if (nextKey === slashQueryKeyRef.current) return;
+    slashQueryKeyRef.current = nextKey;
+    setSlashQuery(next);
     setSlashIndex(0);
   }, []);
 
@@ -1427,6 +1679,7 @@ export function NotesApp({
       if (!command) return;
 
       if (!slashQuery) {
+        slashQueryKeyRef.current = null;
         setSlashQuery(null);
         return;
       }
@@ -1439,6 +1692,7 @@ export function NotesApp({
 
       markDraftDirty();
       setForm((current) => ({ ...current, content }));
+      slashQueryKeyRef.current = null;
       setSlashQuery(null);
       setSlashIndex(0);
 
@@ -1456,8 +1710,11 @@ export function NotesApp({
       const textarea = contentRef.current;
       if (!textarea) return;
 
+      // Read the live textarea value instead of the React state snapshot. A
+      // shortcut can arrive before the latest onChange has re-rendered, and
+      // formatting the stale snapshot would wrap the previous text.
       const result = formatSelection(
-        form.content,
+        textarea.value,
         textarea.selectionStart,
         textarea.selectionEnd,
         before,
@@ -1472,7 +1729,43 @@ export function NotesApp({
         textarea.setSelectionRange(result.selectionStart, result.selectionEnd);
       });
     },
-    [form.content, markDraftDirty],
+    [markDraftDirty],
+  );
+
+  const openLinkDialog = useCallback(() => {
+    const textarea = contentRef.current;
+    if (!textarea) return;
+
+    const content = textarea.value;
+    const start = textarea.selectionStart ?? content.length;
+    const end = textarea.selectionEnd ?? start;
+    setLinkDialog({ label: content.slice(start, end), start, end });
+  }, []);
+
+  const insertLink = useCallback(
+    (label: string, url: string) => {
+      if (!linkDialog) return;
+
+      const text = label.replace(/]/g, "\\]");
+      const markdown = `[${text}](${url})`;
+      const current = contentRef.current?.value ?? form.content;
+      const content = `${current.slice(0, linkDialog.start)}${markdown}${current.slice(linkDialog.end)}`;
+      const selectionStart = linkDialog.start + 1;
+
+      markDraftDirty();
+      setForm((current) => ({ ...current, content }));
+      setLinkDialog(null);
+
+      requestAnimationFrame(() => {
+        const textarea = contentRef.current;
+        textarea?.focus({ preventScroll: true });
+        textarea?.setSelectionRange(
+          selectionStart,
+          selectionStart + text.length,
+        );
+      });
+    },
+    [form.content, linkDialog, markDraftDirty],
   );
 
   const applyLineFormat = useCallback(
@@ -1481,7 +1774,7 @@ export function NotesApp({
       if (!textarea) return;
 
       const result = formatLines(
-        form.content,
+        textarea.value,
         textarea.selectionStart,
         textarea.selectionEnd,
         prefix,
@@ -1494,7 +1787,7 @@ export function NotesApp({
         textarea.setSelectionRange(result.selectionStart, result.selectionEnd);
       });
     },
-    [form.content, markDraftDirty],
+    [markDraftDirty],
   );
 
   const handleFormatAction = useCallback(
@@ -1547,7 +1840,7 @@ export function NotesApp({
             }
 
             const image = data as NoteImageMeta;
-            markdown.push(`![${image.name}](${image.url})`);
+            markdown.push(`![image](${image.url})`);
           } catch (err) {
             showToast({
               message: err instanceof Error ? err.message : `Could not upload ${file.name}.`,
@@ -1558,37 +1851,52 @@ export function NotesApp({
         if (markdown.length > 0) insertIntoContent(markdown.join("\n"));
       } finally {
         setUploadingImage(false);
-        if (imageInputRef.current) imageInputRef.current.value = "";
       }
     },
     [insertIntoContent, showToast],
   );
 
   const removeEditorImage = useCallback(
-    async (id: string) => {
-      if (removingImageId) return;
+    (id: string) => {
+      const spans = findImageReferenceSpans(form.content, id);
+      if (spans.length === 0) return;
 
-      setRemovingImageId(id);
       setError(null);
-
-      try {
-        const response = await fetch(`/api/images/${id}`, { method: "DELETE" });
-
-        if (!response.ok) throw new Error("Could not remove the image.");
-
-        markDraftDirty();
-        setForm((current) => ({
-          ...current,
-          content: stripImageReferences(current.content, id),
-        }));
-        showToast({ message: "Image removed." });
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Could not remove the image.");
-      } finally {
-        setRemovingImageId(null);
-      }
+      setForm((current) => ({
+        ...current,
+        content: removeImageSpans(current.content, spans),
+      }));
+      setStagedImageRemovals((current) => [...current, { id, spans }]);
+      markDraftDirty();
+      showToast({ message: "Image reference will be removed when you save." });
     },
-    [markDraftDirty, removingImageId, showToast],
+    [form.content, markDraftDirty, showToast],
+  );
+
+  const undoImageRemovals = useCallback(() => {
+    if (stagedImageRemovals.length === 0) return;
+
+    setForm((current) => {
+      let content = current.content;
+      for (const removal of [...stagedImageRemovals].reverse()) {
+        content = restoreImageSpans(content, removal.spans);
+      }
+      return { ...current, content };
+    });
+    setStagedImageRemovals([]);
+    markDraftDirty();
+    showToast({ message: "Image removals undone." });
+  }, [markDraftDirty, showToast, stagedImageRemovals]);
+
+  const changeImageAlt = useCallback(
+    (id: string, alt: string) => {
+      setForm((current) => ({
+        ...current,
+        content: setImageAlt(current.content, id, alt),
+      }));
+      markDraftDirty();
+    },
+    [markDraftDirty],
   );
 
   const handleImageDrop = useCallback(
@@ -1615,7 +1923,11 @@ export function NotesApp({
   const startEditing = useCallback(
     (note: Note) => {
       const split = splitNoteTags(note.tags);
+      draftRestoreGenerationRef.current += 1;
       setEditingId(note.id);
+      setDraftBaseUpdatedAt(note.updatedAt);
+      setRecoveredDraft(null);
+      setStagedImageRemovals([]);
       setEditorMode("write");
       setForm({
         title: note.title,
@@ -1630,14 +1942,65 @@ export function NotesApp({
     [openDrawer],
   );
 
-  const cancelEditing = useCallback(() => {
+  const discardDraft = useCallback(() => {
+    draftRestoreGenerationRef.current += 1;
+    setError(null);
     setEditingId(null);
     setForm(emptyForm);
+    setDraftBaseUpdatedAt(null);
+    setRecoveredDraft(null);
+    setStagedImageRemovals([]);
     setEditorMode("write");
     clearDraft();
     setDraftSaved(true);
     closeDrawer();
   }, [clearDraft, closeDrawer]);
+
+  // The intercepted panel mutates notes while this workspace stays mounted.
+  // Patch the local list instead of refetching so filters and scroll stay put.
+  const handlePanelNoteUpdated = useCallback(
+    (event: Event) => {
+      const saved = readEventDetail<Note>(event);
+      if (!saved) return;
+
+      setNotes((current) =>
+        current.some((note) => note.id === saved.id)
+          ? sortNotes(
+              current.map((note) => (note.id === saved.id ? saved : note)),
+              sort,
+            )
+          : current,
+      );
+      setAvailableTags((current) =>
+        Array.from(new Set([...current, ...visibleTags(saved.tags)])).sort(),
+      );
+    },
+    [sort],
+  );
+
+  const handlePanelNoteDeleted = useCallback(
+    (event: Event) => {
+      const id = readEventDetail<string>(event);
+      if (!id) return;
+
+      setNotes((current) => current.filter((note) => note.id !== id));
+      setSelectedIds((current) => current.filter((selected) => selected !== id));
+      if (editingId === id) discardDraft();
+    },
+    [discardDraft, editingId],
+  );
+
+  useEffect(() => {
+    window.addEventListener(NOTE_UPDATED_EVENT, handlePanelNoteUpdated);
+    window.addEventListener(NOTE_DELETED_EVENT, handlePanelNoteDeleted);
+    window.addEventListener(NOTE_OPEN_DRAFT_EVENT, restoreDraft);
+
+    return () => {
+      window.removeEventListener(NOTE_UPDATED_EVENT, handlePanelNoteUpdated);
+      window.removeEventListener(NOTE_DELETED_EVENT, handlePanelNoteDeleted);
+      window.removeEventListener(NOTE_OPEN_DRAFT_EVENT, restoreDraft);
+    };
+  }, [handlePanelNoteDeleted, handlePanelNoteUpdated, restoreDraft]);
 
   const togglePin = useCallback(
     async (note: Note) => {
@@ -1665,7 +2028,11 @@ export function NotesApp({
 
         if (!response.ok) throw new Error("Could not update the note.");
 
-        const saved = (await response.json()) as Note;
+        const saved = await readApiJson(
+          response,
+          noteResponseSchema,
+          "Could not update the note.",
+        );
         if (pinRequestsRef.current.get(note.id) !== requestNumber) return;
         mutationVersionRef.current += 1;
         setNotes((current) =>
@@ -1716,7 +2083,11 @@ export function NotesApp({
 
         if (!response.ok) throw new Error("Could not update the task.");
 
-        const saved = (await response.json()) as Note;
+        const saved = await readApiJson(
+          response,
+          noteResponseSchema,
+          "Could not update the task.",
+        );
         mutationVersionRef.current += 1;
         setNotes((current) =>
           current.map((item) => (item.id === note.id ? saved : item)),
@@ -1737,6 +2108,94 @@ export function NotesApp({
     [],
   );
 
+  const updateNoteFields = useCallback(
+    async (note: Note, patch: NoteFieldPatch) => {
+      const unchanged =
+        (!("notebookId" in patch) || note.notebookId === patch.notebookId) &&
+        (!("tags" in patch) ||
+          (note.tags.length === patch.tags?.length &&
+            note.tags.every((tag, index) => tag === patch.tags?.[index])));
+      if (unchanged) return;
+
+      const optimistic: Note = {
+        ...note,
+        ...("notebookId" in patch ? { notebookId: patch.notebookId } : {}),
+        ...("tags" in patch && patch.tags ? { tags: patch.tags } : {}),
+      };
+      const mutationId = beginMutation("update note fields");
+      mutationVersionRef.current += 1;
+      setNotes((current) =>
+        current.map((item) => (item.id === note.id ? optimistic : item)),
+      );
+
+      try {
+        const response = await fetch(`/api/notes/${note.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        if (!response.ok) throw new Error("Could not update the note.");
+
+        const saved = await readApiJson(
+          response,
+          noteResponseSchema,
+          "Could not update the note.",
+        );
+        mutationVersionRef.current += 1;
+        setNotes((current) =>
+          current.map((item) => (item.id === note.id ? saved : item)),
+        );
+        setAvailableTags((current) =>
+          Array.from(new Set([...current, ...visibleTags(saved.tags)])).sort(),
+        );
+        if ("notebookId" in patch && activeNotebookFilter) {
+          void fetchNotesPage();
+        }
+      } catch {
+        mutationVersionRef.current += 1;
+        setNotes((current) =>
+          current.map((item) => (item.id === note.id ? note : item)),
+        );
+        setError("Could not update the note. Your change was reverted.");
+      } finally {
+        endMutation(mutationId);
+      }
+    },
+    [activeNotebookFilter, fetchNotesPage],
+  );
+
+  const completeReminder = useCallback(
+    (note: Note, checked: boolean) => {
+      const properties = readNoteProperties(note.tags);
+      const patch: NotePropertyPatch = {
+        completedAt: checked ? localDateTimeValue() : null,
+        snooze: checked ? null : properties.snooze,
+      };
+
+      if (checked && properties.recurrence) {
+        const next = advanceRecurrence(properties);
+        if (next) {
+          patch.remindAt = next;
+          showToast({
+            message: `Done for now · next ${formatTemporalLabel(next)}`,
+            actionLabel: "Undo",
+            onAction: () => {
+              void updateTaskProperty(note, {
+                remindAt: properties.remindAt,
+                recurrence: properties.recurrence,
+                snooze: properties.snooze,
+                completedAt: properties.completedAt,
+              });
+            },
+          });
+        }
+      }
+
+      void updateTaskProperty(note, patch);
+    },
+    [showToast, updateTaskProperty],
+  );
+
   const toggleSelected = useCallback((id: string) => {
     setSelectedIds((current) =>
       current.includes(id)
@@ -1746,7 +2205,7 @@ export function NotesApp({
   }, []);
 
   const selectAllVisible = useCallback(() => {
-    const visibleIds = visibleNotes.map((note) => note.id);
+    const visibleIds = selectableNotes.map((note) => note.id);
     const allSelected =
       visibleIds.length > 0 &&
       visibleIds.every((id) => selectedIds.includes(id));
@@ -1756,7 +2215,28 @@ export function NotesApp({
         ? []
         : Array.from(new Set([...current, ...visibleIds])),
     );
-  }, [selectedIds, visibleNotes]);
+  }, [selectableNotes, selectedIds]);
+
+  // Keep selection when only the presentation changes (view, sort, grouping),
+  // but drop it when the underlying result set changes so bulk actions cannot
+  // silently target notes the user can no longer see.
+  const selectionFilterKey = JSON.stringify({
+    query: debouncedSearch,
+    tags: tagsKey,
+    notebooks: viewState.filters.notebooks,
+    notebook: activeNotebookFilter,
+    pinned: pinnedOnly,
+    statuses: viewState.filters.statuses,
+    priorities: viewState.filters.priorities,
+    range: viewState.filters.range,
+    includeCompleted: viewState.filters.includeCompleted,
+  });
+  const selectionFilterKeyRef = useRef(selectionFilterKey);
+  useEffect(() => {
+    if (selectionFilterKeyRef.current === selectionFilterKey) return;
+    selectionFilterKeyRef.current = selectionFilterKey;
+    setSelectedIds([]);
+  }, [selectionFilterKey]);
 
   const runBulkAction = useCallback(
     async (action: Exclude<BulkAction, "delete">) => {
@@ -1778,6 +2258,7 @@ export function NotesApp({
           : undefined;
       const targetNotebookId =
         action === "moveToNotebook" ? bulkNotebook : undefined;
+      const targetKind = action === "setKind" ? bulkKind : undefined;
 
       if (
         (action === "addTag" || action === "removeTag") &&
@@ -1787,6 +2268,10 @@ export function NotesApp({
       }
 
       if (action === "moveToNotebook" && !targetNotebookId) {
+        return;
+      }
+
+      if (action === "setKind" && !targetKind) {
         return;
       }
 
@@ -1816,6 +2301,17 @@ export function NotesApp({
                 tags: note.tags.filter((tag) => tag !== normalizedTag),
               };
             }
+            if (action === "setKind" && targetKind) {
+              return {
+                ...note,
+                tags: writeKindPropertyTags(
+                  note.tags,
+                  { kind: targetKind },
+                  targetKind,
+                  { stripDisallowed: true },
+                ),
+              };
+            }
             if (action === "moveToNotebook") {
               return {
                 ...note,
@@ -1836,12 +2332,14 @@ export function NotesApp({
           ids: string[];
           action: BulkAction;
           tag?: string;
+          kind?: NoteKind;
           notebookId?: string | null;
         } = {
           ids,
           action,
         };
         if (normalizedTag) body.tag = normalizedTag;
+        if (targetKind) body.kind = targetKind;
         if (action === "moveToNotebook") {
           body.notebookId =
             targetNotebookId === UNORGANIZED_NOTEBOOK
@@ -1856,19 +2354,23 @@ export function NotesApp({
         });
 
         if (!response.ok) {
-          const data = (await response.json().catch(() => ({}))) as {
-            error?: string;
-          };
-          throw new Error(data.error ?? "Could not update the selected notes.");
+          throw new Error(
+            await readApiError(response, "Could not update the selected notes."),
+          );
         }
 
-        const data = (await response.json()) as BulkNotesResponse;
+        const data = await readApiJson(
+          response,
+          bulkNotesResponseSchema,
+          "Could not update the selected notes.",
+        );
         mutationVersionRef.current += 1;
         setNotes((current) => mergeNotes(current, data.notes, sort));
         setAvailableTags(data.tags);
         setNotebooks(data.notebooks);
         setSelectedIds([]);
         setBulkTag("");
+        setBulkKind("");
         setBulkNotebook("");
         if (action === "moveToNotebook" && activeNotebookFilter) {
           void fetchNotesPage();
@@ -1894,6 +2396,7 @@ export function NotesApp({
     [
       activeNotebookFilter,
       bulkBusy,
+      bulkKind,
       bulkNotebook,
       bulkTag,
       fetchNotesPage,
@@ -1942,7 +2445,11 @@ export function NotesApp({
           throw new Error("Could not move the selected notes to trash.");
         }
 
-        const data = (await response.json()) as BulkNotesResponse;
+        const data = await readApiJson(
+          response,
+          bulkNotesResponseSchema,
+          "Could not move the selected notes to trash.",
+        );
         setAvailableTags(data.tags);
       } catch {
         mutationVersionRef.current += 1;
@@ -1985,7 +2492,7 @@ export function NotesApp({
       mutationVersionRef.current += 1;
       setNotes((current) => current.filter((item) => item.id !== note.id));
       setSelectedIds((current) => current.filter((id) => id !== note.id));
-      if (editingId === note.id) cancelEditing();
+      if (editingId === note.id) discardDraft();
 
       const commitDelete = async () => {
         const mutationId = beginMutation("delete note");
@@ -2036,7 +2543,234 @@ export function NotesApp({
         },
       });
     },
-    [notes, editingId, cancelEditing, sort, showToast, dismissToast],
+    [notes, editingId, discardDraft, sort, showToast, dismissToast],
+  );
+
+  const runPendingAction = useCallback(
+    async (key: string, action: () => void | Promise<void>) => {
+      if (pendingAction) return;
+      setPendingAction(key);
+      try {
+        await action();
+      } finally {
+        setPendingAction(null);
+      }
+    },
+    [pendingAction],
+  );
+
+  const togglePinFromMenu = useCallback(
+    async (note: Note) => {
+      const wasPinned = note.pinned;
+      await runPendingAction("pin", async () => {
+        await togglePin(note);
+        showToast({ message: wasPinned ? "Note unpinned." : "Note pinned." });
+      });
+    },
+    [runPendingAction, showToast, togglePin],
+  );
+
+  const patchFromMenu = useCallback(
+    async (note: Note, patch: NotePropertyPatch, message?: string) => {
+      await runPendingAction("property", async () => {
+        await updateTaskProperty(note, patch);
+        if (message) showToast({ message });
+      });
+    },
+    [runPendingAction, showToast, updateTaskProperty],
+  );
+
+  const addTagFromMenu = useCallback(
+    async (note: Note, tag: string) => {
+      const normalized = parseTags(tag)[0];
+      if (!normalized || visibleTags(note.tags).includes(normalized)) return;
+      if (note.tags.length >= MAX_TAGS_PER_NOTE) {
+        showToast({ message: "A note can have at most 10 tags." });
+        return;
+      }
+      const nextTags = Array.from(new Set([...note.tags, normalized])).slice(
+        0,
+        MAX_TAGS_PER_NOTE,
+      );
+      await runPendingAction("tag", async () => {
+        await updateNoteFields(note, { tags: nextTags });
+        showToast({ message: `Added #${normalized}.` });
+      });
+    },
+    [runPendingAction, showToast, updateNoteFields],
+  );
+
+  const duplicateNote = useCallback(
+    async (note: Note) => {
+      await runPendingAction("duplicate", async () => {
+        const mutationId = beginMutation("duplicate note");
+        try {
+          const response = await fetch("/api/notes", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              title: `${note.title || "Untitled note"} (copy)`,
+              content: note.content,
+              tags: note.tags.slice(0, MAX_TAGS_PER_NOTE),
+              pinned: false,
+              notebookId: note.notebookId,
+            }),
+          });
+          if (!response.ok) throw new Error("Could not duplicate the note.");
+          const saved = await readApiJson(
+            response,
+            noteResponseSchema,
+            "Could not duplicate the note.",
+          );
+          mutationVersionRef.current += 1;
+          setNotes((current) => sortNotes([saved, ...current], sort));
+          setAvailableTags((current) =>
+            Array.from(new Set([...current, ...visibleTags(saved.tags)])).sort(),
+          );
+          showToast({ message: "Note duplicated." });
+        } catch {
+          setError("Could not duplicate the note.");
+        } finally {
+          endMutation(mutationId);
+        }
+      });
+    },
+    [runPendingAction, showToast, sort],
+  );
+
+  const openEditorShare = useCallback(async () => {
+    if (!editingNote) return;
+    setShareActive(false);
+    setShareExpiresAt(null);
+    setShareOpen(true);
+    try {
+      const response = await fetch(`/api/notes/${editingNote.id}/share`);
+      if (!response.ok) return;
+      const data = await readApiJson(
+        response,
+        shareResponseSchema,
+        "Could not load sharing settings.",
+      );
+      setShareActive(data.active);
+      setShareExpiresAt(data.expiresAt);
+    } catch {
+      // Leave the panel usable with its defaults.
+    }
+  }, [editingNote]);
+
+  const applyRecoveredNote = useCallback(
+    (note: Note) => {
+      const split = splitNoteTags(note.tags);
+      markDraftDirty();
+      setNotes((current) =>
+        current.map((item) => (item.id === note.id ? note : item)),
+      );
+      setEditingId(note.id);
+      setDraftBaseUpdatedAt(note.updatedAt);
+      setStagedImageRemovals([]);
+      setForm({
+        title: note.title,
+        content: note.content,
+        tags: split.tags.join(", "),
+        propertyTags: split.propertyTags,
+        notebookId: note.notebookId,
+      });
+      setRecoveredDraft(null);
+      showToast({ message: "Loaded the saved note." });
+    },
+    [markDraftDirty, showToast],
+  );
+
+  const restoreEditorFromHistory = useCallback(
+    (note: Note) => {
+      const split = splitNoteTags(note.tags);
+      markDraftDirty();
+      setNotes((current) =>
+        current.map((item) => (item.id === note.id ? note : item)),
+      );
+      setForm({
+        title: note.title,
+        content: note.content,
+        tags: split.tags.join(", "),
+        propertyTags: split.propertyTags,
+        notebookId: note.notebookId,
+      });
+      setDraftBaseUpdatedAt(note.updatedAt);
+      setRecoveredDraft(null);
+      setHistoryOpen(false);
+      showToast({ message: "Restored a previous version." });
+    },
+    [markDraftDirty, showToast],
+  );
+
+  const convertNoteKind = useCallback(
+    async (note: Note, kind: Exclude<NoteKind, "note">) => {
+      const nextTags = writeKindPropertyTags(
+        note.tags,
+        { kind },
+        kind,
+        { stripDisallowed: true },
+      );
+      await runPendingAction("kind", async () => {
+        const mutationId = beginMutation(`convert note to ${kind}`);
+        mutationVersionRef.current += 1;
+        setNotes((current) =>
+          current.map((item) =>
+            item.id === note.id ? { ...item, tags: nextTags } : item,
+          ),
+        );
+        try {
+          const response = await fetch(`/api/notes/${note.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ tags: nextTags }),
+          });
+          if (!response.ok) throw new Error("Could not convert the note.");
+          const saved = await readApiJson(
+            response,
+            noteResponseSchema,
+            "Could not convert the note.",
+          );
+          mutationVersionRef.current += 1;
+          setNotes((current) =>
+            current.map((item) => (item.id === note.id ? saved : item)),
+          );
+          showToast({ message: `Converted to ${kind}.` });
+        } catch {
+          mutationVersionRef.current += 1;
+          setNotes((current) =>
+            current.map((item) => (item.id === note.id ? note : item)),
+          );
+          setError("Could not convert the note. Your change was reverted.");
+        } finally {
+          endMutation(mutationId);
+        }
+      });
+    },
+    [runPendingAction, showToast],
+  );
+
+  const dismissReminderFromMenu = useCallback(
+    async (note: Note) => {
+      const properties = readNoteProperties(note.tags);
+      await runPendingAction("dismiss", async () => {
+        await updateTaskProperty(note, {
+          completedAt: localDateTimeValue(),
+          snooze: null,
+        });
+        showToast({
+          message: "Reminder dismissed.",
+          actionLabel: "Undo",
+          onAction: () => {
+            void updateTaskProperty(note, {
+              completedAt: properties.completedAt,
+              snooze: properties.snooze,
+            });
+          },
+        });
+      });
+    },
+    [runPendingAction, showToast, updateTaskProperty],
   );
 
   const handleSignOut = useCallback(async () => {
@@ -2051,16 +2785,13 @@ export function NotesApp({
       const key = event.key?.toLowerCase();
 
       if (!key) return;
-      if (
-        document.querySelector(
-          "[data-shortcuts-dialog], [data-command-palette], [data-tag-manager]",
-        )
-      ) {
-        return;
-      }
+      if (hasShortcutBlockingOverlay(document)) return;
 
       if (modifier && key === "k") {
         event.preventDefault();
+        // A header-launched palette returns to More actions; a shortcut-launched
+        // palette returns to whatever had focus before it opened.
+        paletteReturnFocusRef.current = null;
         setPaletteOpen(true);
         return;
       }
@@ -2073,23 +2804,15 @@ export function NotesApp({
 
       if (event.key === "Escape" && drawerOpen) {
         event.preventDefault();
-        if (
-          editingId ||
-          form.title ||
-          form.content ||
-          form.tags ||
-          form.propertyTags.length > 0
-        ) {
-          cancelEditing();
-        } else {
-          closeDrawer();
-        }
+        // Closing keeps the draft so collapsing and Escape behave like
+        // clicking outside. Use "Discard draft" to clear it explicitly.
+        closeDrawer();
       }
     }
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [drawerOpen, editingId, form, persistNote, cancelEditing, closeDrawer]);
+  }, [drawerOpen, persistNote, closeDrawer]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -2099,11 +2822,10 @@ export function NotesApp({
       if (!(target instanceof Node)) return;
       if (editorRef.current?.contains(target)) return;
       if (drawerToggleRef.current?.contains(target)) return;
+      if (actionsMenuTriggerRef.current?.contains(target)) return;
       if (
         target instanceof Element &&
-        target.closest(
-          "[data-note-preview], [data-note-card-actions], [data-shortcuts-dialog], [data-command-palette], [data-tag-manager], [role='status'], [role='alertdialog']",
-        )
+        target.closest(`${OVERLAY_SELECTOR}, [role='status']`)
       ) {
         return;
       }
@@ -2121,7 +2843,7 @@ export function NotesApp({
 
   useFocusTrap({
     ref: editorRef,
-    active: drawerOpen && !paletteOpen && !tagManagerOpen,
+    active: drawerOpen && !paletteOpen,
   });
 
   const formHasContent = Boolean(
@@ -2132,6 +2854,8 @@ export function NotesApp({
     [form.content],
   );
   const wordCount = countWords(form.content);
+  const remainingContentChars = MAX_NOTE_CONTENT_LENGTH - form.content.length;
+  const nearContentLimit = remainingContentChars <= 250;
   const draftStatusLabel = saving
     ? "Saving note..."
     : draftSaved
@@ -2142,35 +2866,51 @@ export function NotesApp({
   const searchPending = search !== debouncedSearch;
   const bulkTagName = parseTags(bulkTag)[0] ?? "";
   const emptyTitle =
-    viewState.kind === "tasks" && !hasFilters
-      ? "No tasks yet"
-      : debouncedSearch
-        ? "No matching notes"
-        : activeNotebookFilter
-          ? `No notes in ${activeNotebookLabel}`
-          : pinnedOnly
-            ? "No pinned notes"
-            : effectiveTags.length > 0
-              ? "Nothing tagged yet"
-              : "Your space is ready";
+    viewState.kind === "tasks" && hiddenCompletedCount > 0
+      ? "No open tasks"
+      : viewState.kind === "tasks" && !hasFilters
+        ? "No tasks yet"
+        : viewState.kind === "board" && !hasFilters
+          ? "No tasks for the board"
+          : viewState.kind === "reminders" && !hasFilters
+            ? "No reminders yet"
+            : debouncedSearch
+          ? "No matching notes"
+          : activeNotebookFilter
+            ? `No notes in ${activeNotebookLabel}`
+            : pinnedOnly
+              ? "No pinned notes"
+              : effectiveTags.length > 0
+                ? "Nothing tagged yet"
+                : "Your space is ready";
   const emptyDescription =
-    viewState.kind === "tasks" && !hasFilters
-      ? "Open a note, turn on Task, and set a status to see it here."
-      : debouncedSearch
-        ? "Try a different word or clear the search."
-        : activeNotebookFilter && effectiveTags.length > 0
-          ? `No note in ${activeNotebookLabel} matches all of ${tagFilterLabel}.`
-          : activeNotebookFilter && pinnedOnly
-            ? `Pin a note in ${activeNotebookLabel} or clear the filters.`
-            : activeNotebookFilter
-              ? `Move a note into ${activeNotebookLabel} or clear the filter.`
-              : pinnedOnly && effectiveTags.length > 0
-                ? `No pinned note matches all of ${tagFilterLabel}.`
-                : pinnedOnly
-                  ? "Pin a note or turn off the pinned filter."
-                  : effectiveTags.length > 0
-                    ? `There are no notes tagged “${tagFilterLabel}”.`
-                    : "Capture a thought, then pin and tag it for later.";
+    viewState.kind === "tasks" && hiddenCompletedCount > 0
+      ? `Completed tasks are hidden. Turn on Include completed tasks to see ${
+          hiddenCompletedCount === 1
+            ? "that task"
+            : `all ${hiddenCompletedCount} tasks`
+        }.`
+      : viewState.kind === "tasks" && !hasFilters
+        ? "Choose Task as the Kind in the editor and set a status to see it here."
+        : viewState.kind === "board" && !hasFilters
+          ? "Choose Task as the Kind in the editor and set a status to see it in a column."
+          : viewState.kind === "reminders" && !hasFilters
+            ? "Choose Reminder as the Kind in the editor and set a reminder time."
+            : debouncedSearch
+          ? "Try a different word or clear the search."
+          : activeNotebookFilter && effectiveTags.length > 0
+            ? `No note in ${activeNotebookLabel} matches all of ${tagFilterLabel}.`
+            : activeNotebookFilter && pinnedOnly
+              ? `Pin a note in ${activeNotebookLabel} or clear the filters.`
+              : activeNotebookFilter
+                ? `Move a note into ${activeNotebookLabel} or clear the filter.`
+                : pinnedOnly && effectiveTags.length > 0
+                  ? `No pinned note matches all of ${tagFilterLabel}.`
+                  : pinnedOnly
+                    ? "Pin a note or turn off the pinned filter."
+                    : effectiveTags.length > 0
+                      ? `There are no notes tagged “${tagFilterLabel}”.`
+                      : "Capture a thought, then pin and tag it for later.";
   const emptyState = (
     <div className="rounded-2xl border border-dashed border-border px-6 py-14 text-center">
       <div className="mx-auto grid size-12 place-items-center rounded-full bg-surface-accent/10 text-surface-accent">
@@ -2178,7 +2918,21 @@ export function NotesApp({
       </div>
       <p className="mt-4 font-medium">{emptyTitle}</p>
       <p className="mt-1 text-sm text-muted-foreground">{emptyDescription}</p>
-      {hasFilters ? (
+      {hiddenCompletedCount > 0 ? (
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() =>
+            setViewState((current) => ({
+              ...current,
+              filters: { ...current.filters, includeCompleted: true },
+            }))
+          }
+          className="mt-5"
+        >
+          Show completed tasks
+        </Button>
+      ) : hasFilters ? (
         <Button
           type="button"
           variant="outline"
@@ -2195,14 +2949,21 @@ export function NotesApp({
       )}
     </div>
   );
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const allVisibleSelected =
-    visibleNotes.length > 0 &&
-    visibleNotes.every((note) => selectedIds.includes(note.id));
+    selectableNotes.length > 0 &&
+    selectableNotes.every((note) => selectedIdSet.has(note.id));
+  const selectedInViewCount = selectableNotes.filter((note) =>
+    selectedIdSet.has(note.id),
+  ).length;
+  const selectedOutsideViewCount = selectedIds.length - selectedInViewCount;
 
   function renderTaskRow(note: Note) {
     const properties = readNoteProperties(note.tags);
+    const title = note.title || "Untitled note";
     const completed = isCompletedTask(properties);
-    const dueLabel = formatDueLabel(properties.due);
+    const summary = notePropertySummary(note.tags);
+    const imageIds = extractImageIds(note.content);
     const selectClass =
       "h-9 min-w-0 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:h-8";
     const dateClass =
@@ -2212,85 +2973,104 @@ export function NotesApp({
       <li
         key={note.id}
         data-task-row=""
-        className="flex flex-col gap-3 rounded-xl border bg-card/70 p-3 sm:flex-row sm:items-center"
+        className={cn(
+          "flex flex-col gap-3 rounded-xl border bg-card/70 p-3 sm:flex-row sm:items-center",
+          completed && "bg-muted/40",
+        )}
       >
         <div className="flex min-w-0 flex-1 items-start gap-3">
-          <input
-            type="checkbox"
-            checked={completed}
-            aria-label={`Mark ${note.title || "Untitled note"} ${completed ? "not complete" : "complete"}`}
-            onChange={(event) => {
-              const checked = event.target.checked;
-              const patch: NotePropertyPatch = {
-                completedAt: checked ? localDateTimeValue() : null,
-              };
-              if (checked) patch.status = "done";
-              else if (properties.status === "done") patch.status = "todo";
-              void updateTaskProperty(note, patch);
-            }}
-            className="mt-0.5 size-5 shrink-0 accent-[var(--surface-accent)]"
+          <NoteBulkSelect
+            title={title}
+            checked={selectedIds.includes(note.id)}
+            onToggle={() => toggleSelected(note.id)}
+            className="-m-3"
           />
+          <label className="-m-3 grid size-11 shrink-0 place-items-center">
+            <Checkbox
+              checked={completed}
+              aria-label={`Mark ${title} ${completed ? "not complete" : "complete"}`}
+              onChange={(event) => {
+                const checked = event.target.checked;
+                const patch: NotePropertyPatch = {
+                  completedAt: checked ? localDateTimeValue() : null,
+                };
+                if (checked) patch.status = "done";
+                else if (properties.status === "done") patch.status = "todo";
+                void updateTaskProperty(note, patch);
+              }}
+              className="size-4"
+            />
+          </label>
           <div className="min-w-0">
-            <Link
-              href={`/notes/${note.id}`}
-              className="line-clamp-2 break-words text-sm font-semibold hover:text-surface-accent focus-visible:underline"
-            >
-              {note.title}
-            </Link>
-            <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-              {dueLabel ? `Due ${dueLabel}` : "No due date"}
-              {completed ? " · Completed" : ""}
-            </p>
+            <div className="flex items-start gap-2">
+              <NoteImageThumb
+                imageIds={imageIds}
+                title={note.title || "Untitled note"}
+                alt={getImageAlt(note.content, imageIds[0])}
+              />
+              <NoteTitleLink
+                note={note}
+                preview={previewLinkHandlers}
+                className={cn(
+                  "min-w-0 flex-1 line-clamp-2 break-words text-sm font-semibold",
+                  completed &&
+                    "text-muted-foreground line-through decoration-muted-foreground/60",
+                )}
+              >
+                {note.title}
+              </NoteTitleLink>
+            </div>
+            {summary ? (
+              <TaskPropertyBadges tags={note.tags} className="mt-1.5" max={3} />
+            ) : (
+              <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                No due date
+              </p>
+            )}
+            <NoteTagBadges
+              tags={note.tags}
+              max={2}
+              nowrap
+              className="mt-1.5"
+              badgeClassName="max-w-[7rem]"
+            />
           </div>
         </div>
 
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-          <select
-            aria-label={`Status for ${note.title || "Untitled note"}`}
+          <Combobox
+            label={`Status for ${note.title || "Untitled note"}`}
+            options={STATUS_OPTIONS}
             value={properties.status ?? ""}
-            onChange={(event) =>
+            onValueChange={(value) => {
+              const status = (value || null) as TaskStatus | null;
               void updateTaskProperty(note, {
-                status: (event.target.value || null) as TaskStatus | null,
-              })
-            }
+                status,
+                completedAt:
+                  status === "done"
+                    ? (properties.completedAt ?? localDateTimeValue())
+                    : null,
+              });
+            }}
             className={selectClass}
-          >
-            <option value="">No status</option>
-            {TASK_STATUSES.map((status) => (
-              <option key={status} value={status}>
-                {status === "todo"
-                  ? "To do"
-                  : status === "doing"
-                    ? "In progress"
-                    : status === "done"
-                      ? "Done"
-                      : "Canceled"}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label={`Priority for ${note.title || "Untitled note"}`}
+          />
+          <Combobox
+            label={`Priority for ${note.title || "Untitled note"}`}
+            options={PRIORITY_OPTIONS}
             value={properties.priority ?? ""}
-            onChange={(event) =>
+            onValueChange={(value) =>
               void updateTaskProperty(note, {
-                priority: (event.target.value || null) as Priority | null,
+                priority: (value || null) as Priority | null,
               })
             }
             className={selectClass}
-          >
-            <option value="">No priority</option>
-            {PRIORITIES.map((priority) => (
-              <option key={priority} value={priority}>
-                {priority[0].toUpperCase()}{priority.slice(1)}
-              </option>
-            ))}
-          </select>
-          <input
-            type="date"
+          />
+          <DateField
             aria-label={`Due date for ${note.title || "Untitled note"}`}
+            label="Due date"
             value={properties.due?.value.slice(0, 10) ?? ""}
-            onChange={(event) =>
-              void updateTaskProperty(note, { due: event.target.value || null })
+            onChange={(value) =>
+              void updateTaskProperty(note, { due: value || null })
             }
             className={dateClass}
           />
@@ -2299,8 +3079,143 @@ export function NotesApp({
     );
   }
 
+  function renderReminderRow(note: Note) {
+    const properties = readNoteProperties(note.tags);
+    const completed = isNoteComplete(properties);
+    const title = note.title || "Untitled note";
+    const imageIds = extractImageIds(note.content);
+    const remindDate = properties.remindAt?.slice(0, 10) ?? "";
+    const remindTime = properties.remindAt?.slice(11) ?? "";
+    const fixedRecurrence = FIXED_RECURRENCES.find(
+      (value) => value === properties.recurrence,
+    );
+    const repeatValue =
+      fixedRecurrence ??
+      (/^\d{1,3}d$/.test(properties.recurrence ?? "") ? "custom" : "");
+    const selectClass =
+      "h-9 min-w-0 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:h-8";
+    const dateClass =
+      "h-11 min-w-0 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:h-8";
+
+    return (
+      <li
+        key={note.id}
+        data-reminder-row=""
+        className={cn(
+          "flex flex-col gap-3 rounded-xl border bg-card/70 p-3 sm:flex-row sm:items-center",
+          completed && "bg-muted/40",
+        )}
+      >
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <NoteBulkSelect
+            title={title}
+            checked={selectedIds.includes(note.id)}
+            onToggle={() => toggleSelected(note.id)}
+            className="-m-3"
+          />
+          <label className="-m-3 grid size-11 shrink-0 place-items-center">
+            <Checkbox
+              checked={completed}
+              aria-label={`Mark ${title} ${completed ? "not done" : "done"}`}
+              onChange={(event) => completeReminder(note, event.target.checked)}
+              className="size-4"
+            />
+          </label>
+          <div className="min-w-0">
+            <div className="flex items-start gap-2">
+              <NoteImageThumb
+                imageIds={imageIds}
+                title={title}
+                alt={getImageAlt(note.content, imageIds[0])}
+              />
+              <NoteTitleLink
+                note={note}
+                preview={previewLinkHandlers}
+                className={cn(
+                  "min-w-0 flex-1 line-clamp-2 break-words text-sm font-semibold",
+                  completed &&
+                    "text-muted-foreground line-through decoration-muted-foreground/60",
+                )}
+              >
+                {note.title}
+              </NoteTitleLink>
+            </div>
+            <TaskPropertyBadges tags={note.tags} className="mt-1.5" max={3} />
+            <NoteTagBadges
+              tags={note.tags}
+              max={2}
+              nowrap
+              className="mt-1.5"
+              badgeClassName="max-w-[7rem]"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+          <DateField
+            aria-label={`Reminder date for ${title}`}
+            label="Reminder date"
+            value={remindDate}
+            onChange={(value) => {
+              const date = value?.slice(0, 10) ?? "";
+              void updateTaskProperty(note, {
+                remindAt: date
+                  ? remindTime
+                    ? `${date}T${remindTime}`
+                    : date
+                  : null,
+              });
+            }}
+            className={dateClass}
+          />
+          <TimeField
+            aria-label={`Reminder time for ${title}`}
+            label="Reminder time"
+            value={remindTime}
+            disabled={!remindDate}
+            onChange={(value) =>
+              void updateTaskProperty(note, {
+                remindAt: remindDate
+                  ? value
+                    ? `${remindDate}T${value}`
+                    : remindDate
+                  : null,
+              })
+            }
+            className={dateClass}
+          />
+          <Combobox
+            label={`Repeat for ${title}`}
+            options={INLINE_RECURRENCE_OPTIONS}
+            value={repeatValue}
+            onValueChange={(value) =>
+              void updateTaskProperty(note, {
+                recurrence: (value || null) as Recurrence | null,
+              })
+            }
+            className={selectClass}
+          />
+          <Combobox
+            label={`Snooze for ${title}`}
+            options={SNOOZE_OPTIONS}
+            value={properties.snooze ?? ""}
+            onValueChange={(value) =>
+              void updateTaskProperty(note, {
+                snooze: (value || null) as SnoozeDuration | null,
+              })
+            }
+            className={selectClass}
+          />
+        </div>
+      </li>
+    );
+  }
+
   function renderNoteCard(note: Note) {
     const selected = selectedIds.includes(note.id);
+    const dense = viewState.density === "dense";
+    const showCardField = (field: string) =>
+      viewState.cardFields.includes(field as (typeof viewState.cardFields)[number]);
     const imageIds = extractImageIds(note.content);
     const readableContent = imageIds
       .reduce(
@@ -2317,16 +3232,9 @@ export function NotesApp({
     const notebookName = note.notebookId
       ? notebooksById.get(note.notebookId)?.name ?? null
       : null;
-    const badgeSlots = coverImageId
-      ? note.pinned || notebookName
-        ? 1
-        : 2
-      : notebookName
-        ? 2
-        : 3;
-    const displayTags = visibleTags(note.tags);
-    const badgeTags = displayTags.slice(0, badgeSlots);
-    const hiddenTagCount = displayTags.length - badgeTags.length;
+    // Cover cards keep their badge row to one line. Without a cover the row can
+    // wrap, so ordinary tags get more room instead of collapsing to +N too soon.
+    const badgeSlots = coverImageId ? (note.pinned ? 1 : 2) : 4;
     const actionsOpen = expandedActionsId === note.id;
     const noteHref = `/notes/${note.id}`;
 
@@ -2364,39 +3272,21 @@ export function NotesApp({
     return (
       <Card
         key={note.id}
-        onPointerEnter={(event) => {
-          if (event.pointerType !== "mouse") return;
-          closePreview();
-          scheduleActionsOpen(note, event.currentTarget);
-        }}
-        onPointerLeave={(event) => {
-          if (event.pointerType === "mouse") {
-            scheduleActionsClose();
-          }
-        }}
-        onBlurCapture={(event) => {
-          if (
-            !event.currentTarget.contains(
-              event.relatedTarget as Node | null,
-            )
-          ) {
-            scheduleActionsClose();
-          }
-        }}
+        data-density={viewState.density}
         className={cn(
-          "group relative flex h-[24rem] min-w-0 flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 text-card-foreground shadow-sm transition duration-200 ease-out hover:-translate-y-0.5 hover:border-surface-accent/40 hover:shadow-xl motion-reduce:transition-none motion-reduce:hover:translate-y-0",
-          note.pinned && "ring-1 ring-surface-accent/30",
+          "group relative flex min-w-0 flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 text-card-foreground shadow-sm transition duration-200 ease-out hover:-translate-y-0.5 hover:border-surface-accent/40 hover:shadow-xl motion-reduce:transition-none motion-reduce:hover:translate-y-0",
+          dense ? "h-[18rem]" : "h-[24rem]",
           selected && "ring-2 ring-surface-accent/50",
         )}
       >
-        {coverImageId && (
+        {coverImageId && showCardField("images") ? (
           <div
             data-note-card-cover=""
             className="relative h-32 w-full shrink-0 overflow-hidden border-b bg-muted"
           >
             <Image
               src={imageUrl(coverImageId)}
-              alt={`Image attached to ${note.title}`}
+              alt={getImageAlt(note.content, coverImageId) || `Image attached to ${note.title}`}
               fill
               loading="lazy"
               unoptimized
@@ -2409,21 +3299,26 @@ export function NotesApp({
               </span>
             )}
           </div>
-        )}
+        ) : null}
 
         <CardContent className="flex min-h-0 flex-1 flex-col p-0">
-          <div data-note-card-body="" className="flex min-h-0 flex-1 flex-col p-4">
+          <div
+            data-note-card-body=""
+            className={cn("flex min-h-0 flex-1 flex-col", dense ? "p-3" : "p-4")}
+          >
             <div
               data-note-card-badges=""
               className={cn(
-                "flex min-w-0 items-center gap-1.5",
-                coverImageId ? "flex-nowrap overflow-hidden" : "flex-wrap",
+                "flex min-w-0 shrink-0 items-center gap-1.5",
+                coverImageId && showCardField("images")
+                  ? "flex-nowrap overflow-hidden"
+                  : "flex-wrap",
               )}
             >
-              {notebookName && (
+              {notebookName && showCardField("notebook") && (
                 <Badge
                   variant="outline"
-                  className="min-w-0 max-w-[7rem] shrink-0 truncate rounded-full text-[11px]"
+                  className="min-w-0 max-w-[7rem] shrink truncate rounded-full text-[11px]"
                 >
                   <BookOpenIcon className="size-3 shrink-0" aria-hidden />
                   <span className="truncate">{notebookName}</span>
@@ -2432,29 +3327,26 @@ export function NotesApp({
               {note.pinned && (
                 <Badge
                   variant="secondary"
-                  className="shrink-0 rounded-full"
+                  title="Pinned"
+                  data-note-card-pinned=""
+                  className="shrink-0 rounded-full px-2 py-0.5 text-[10px]"
                 >
                   <PinIcon className="size-3" aria-hidden />
-                  Pinned
+                  <span className="sr-only">Pinned</span>
                 </Badge>
               )}
-              {badgeTags.map((tag) => (
-                <Badge
-                  key={tag}
-                  variant="outline"
-                  className={cn(
-                    "min-w-0 truncate rounded-full text-[11px]",
-                    coverImageId ? "max-w-[5.5rem]" : "max-w-[8.5rem]",
-                  )}
-                >
-                  #{tag}
-                </Badge>
-              ))}
-              {hiddenTagCount > 0 && (
-                <span className="shrink-0 text-[11px] text-muted-foreground">
-                  +{hiddenTagCount}
-                </span>
-              )}
+              {showCardField("tags") ? (
+                <NoteTagBadges
+                  tags={note.tags}
+                  max={badgeSlots}
+                  nowrap={Boolean(coverImageId && showCardField("images"))}
+                  badgeClassName={
+                    coverImageId && showCardField("images")
+                      ? "max-w-[5.5rem]"
+                      : "max-w-[8.5rem]"
+                  }
+                />
+              ) : null}
             </div>
 
             <div className="mt-3 flex items-start gap-2.5">
@@ -2480,90 +3372,89 @@ export function NotesApp({
                 >
                   {note.title}
                 </Link>
-                <div
-                  data-note-card-meta=""
-                  className="mt-2 flex min-w-0 items-center gap-1.5 overflow-hidden text-[11px] text-muted-foreground"
-                >
-                  <ClockIcon className="size-3.5 shrink-0" aria-hidden />
-                  <span className="min-w-0 truncate">
-                    {words} word{words === 1 ? "" : "s"} · {readingMinutes} min
-                    read
-                  </span>
-                  <span className="shrink-0 text-muted-foreground/60" aria-hidden>
-                    ·
-                  </span>
-                  <span
-                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap"
-                    suppressHydrationWarning
-                    data-note-date=""
+                {showCardField("properties") ? (
+                  <TaskPropertyBadges
+                    tags={note.tags}
+                    max={2}
+                    nowrap
+                    omit={showCardField("due") ? undefined : ["due", "remind"]}
+                    className="mt-2"
+                  />
+                ) : null}
+                {showCardField("metadata") ? (
+                  <div
+                    data-note-card-meta=""
+                    className="mt-2 flex min-w-0 items-center gap-1.5 overflow-hidden text-[11px] text-muted-foreground"
                   >
-                    <CalendarIcon className="size-3.5" aria-hidden />
-                    Updated {formatRelativeDate(note.updatedAt)}
-                    <span className="sr-only">
-                      {" "}
-                      ({new Date(note.updatedAt).toLocaleString()})
+                    <ClockIcon className="size-3.5 shrink-0" aria-hidden />
+                    <span className="min-w-0 truncate">
+                      {words} word{words === 1 ? "" : "s"} · {readingMinutes} min
+                      read
                     </span>
-                  </span>
-                </div>
+                    <span className="shrink-0 text-muted-foreground/60" aria-hidden>
+                      ·
+                    </span>
+                    <span
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap"
+                      suppressHydrationWarning
+                      data-note-date=""
+                    >
+                      <CalendarIcon className="size-3.5" aria-hidden />
+                      Updated {formatRelativeDate(note.updatedAt)}
+                      <span className="sr-only">
+                        {" "}
+                        ({formatExactDate(note.updatedAt)})
+                      </span>
+                    </span>
+                  </div>
+                ) : null}
               </div>
             </div>
 
-            <div
-              data-note-card-excerpt=""
-              className="relative mt-3 min-h-6 flex-1 overflow-hidden"
-            >
-              {preview ? (
-                <MarkdownPreview
-                  content={preview}
-                  className="text-sm [&>blockquote]:line-clamp-2 [&>h1]:line-clamp-2 [&>h2]:line-clamp-2 [&>h3]:line-clamp-2 [&>ol]:line-clamp-3 [&>p]:line-clamp-4 [&>pre]:line-clamp-3 [&>ul]:line-clamp-3"
-                />
-              ) : (
-                <p className="text-sm italic text-muted-foreground">
-                  No content yet.
-                </p>
-              )}
-              {preview && (
-                <div
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-card"
-                  aria-hidden
-                />
-              )}
-            </div>
+            {showCardField("excerpt") ? (
+              <div
+                data-note-card-excerpt=""
+                className="relative mt-3 min-h-6 flex-1 overflow-hidden"
+              >
+                {preview ? (
+                  <MarkdownPreview
+                    content={preview}
+                    className={cn(
+                      "text-sm [&>blockquote]:line-clamp-2 [&>h1]:line-clamp-2 [&>h2]:line-clamp-2 [&>h3]:line-clamp-2 [&>ol]:line-clamp-3 [&>p]:line-clamp-4 [&>pre]:line-clamp-3 [&>ul]:line-clamp-3",
+                      dense && "[&>p]:line-clamp-2 [&>ul]:line-clamp-2",
+                    )}
+                  />
+                ) : (
+                  <p className="text-sm italic text-muted-foreground">
+                    No content yet.
+                  </p>
+                )}
+                {preview && (
+                  <div
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-card"
+                    aria-hidden
+                  />
+                )}
+              </div>
+            ) : null}
 
             <div
               data-note-card-footer=""
-              className="mt-3 flex shrink-0 items-center gap-2 border-t pt-3"
+              className="mt-2.5 flex shrink-0 items-center gap-2 border-t pt-2"
             >
-              <Link
-                href={noteHref}
-                {...previewLinkProps}
-                className="inline-flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-surface-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <BookOpenIcon className="size-3.5 shrink-0" aria-hidden />
-                <span className="truncate">Open note</span>
-              </Link>
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  closePreview();
-                  actionsTriggerRef.current = event.currentTarget;
-                  const card = event.currentTarget.closest(
-                    '[data-slot="card"]',
-                  ) as HTMLElement | null;
-                  if (card) showActions(note, card, true);
-                }}
-                aria-label={`Show actions for ${note.title || "Untitled note"}`}
-                aria-haspopup="dialog"
-                aria-expanded={actionsOpen}
-                className={cn(
-                  "relative z-30 inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-border/70 bg-background/95 text-foreground shadow-sm backdrop-blur transition-opacity duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
-                  "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100",
-                  actionsOpen && "opacity-100",
-                )}
-              >
-                <EllipsisIcon className="size-4" aria-hidden />
-              </button>
+              <OpenNoteButton
+                noteId={note.id}
+                label="Open note"
+                onClick={closePreview}
+                className="min-w-0"
+              />
+              <NoteActionsTrigger
+                title={note.title || "Untitled note"}
+                noteId={note.id}
+                open={actionsOpen}
+                menuId={actionsMenuId}
+                onToggle={(anchor) => toggleActions(note, anchor)}
+              />
             </div>
           </div>
         </CardContent>
@@ -2606,44 +3497,22 @@ export function NotesApp({
             <ViewSwitcher userId={user.id} />
             <AppearanceControls />
             <Separator orientation="vertical" className="hidden h-5 sm:block" />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-label="Open command palette"
-              aria-keyshortcuts="Control+K Meta+K"
-              onClick={() => setPaletteOpen(true)}
-            >
-              <SearchIcon aria-hidden />
-              <span className="hidden sm:inline">Command palette</span>
-            </Button>
-            <ShortcutsHelp />
-            <Button asChild variant="outline" size="sm">
-              <Link href="/notes/trash" aria-label="Trash">
-                <Trash2Icon aria-hidden />
-                <span className="hidden sm:inline">Trash</span>
-              </Link>
-            </Button>
-            <Button asChild variant="outline" size="sm">
-              <Link href="/settings" aria-label="Settings">
-                <SettingsIcon aria-hidden />
-                <span className="hidden sm:inline">Settings</span>
-              </Link>
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-label="Sign out"
-              onClick={handleSignOut}
-            >
-              <LogOutIcon aria-hidden />
-              <span className="hidden sm:inline">Sign out</span>
-            </Button>
+            <NotesActionsMenu
+              onOpenPalette={() => {
+                paletteReturnFocusRef.current = actionsMenuTriggerRef.current;
+                setPaletteOpen(true);
+              }}
+              onOpenShortcuts={() => {
+                shortcutsReturnFocusRef.current = actionsMenuTriggerRef.current;
+                setShortcutsOpen(true);
+              }}
+              onSignOut={handleSignOut}
+              triggerRef={actionsMenuTriggerRef}
+            />
           </div>
         </header>
 
-        {error && (
+        {error && !drawerOpen && (
           <p
             role="alert"
             className="mb-6 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
@@ -2652,23 +3521,12 @@ export function NotesApp({
           </p>
         )}
 
-        {viewState.kind !== "list" && viewState.kind !== "tasks" && (
-          <div
-            role="status"
-            data-view-placeholder=""
-            className="mb-6 rounded-xl border border-dashed bg-card/60 px-4 py-3 text-sm"
-          >
-            <p className="font-medium">
-              {VIEW_KIND_LABELS[viewState.kind]} view is selected.
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Layout rendering arrives in a later phase. Notes are still shown
-              as a list.
-            </p>
-          </div>
-        )}
-
-        <section className="space-y-4" aria-label="Your notes">
+        <section
+          className="space-y-4"
+          aria-label="Your notes"
+          aria-hidden={!workspaceView.hydrated}
+          style={{ visibility: workspaceView.hydrated ? undefined : "hidden" }}
+        >
             <div className="relative">
               <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -2682,131 +3540,24 @@ export function NotesApp({
               />
             </div>
 
-            <div
-              className="flex max-h-32 flex-wrap items-center gap-2 overflow-y-auto overscroll-contain rounded-lg sm:max-h-none sm:overflow-visible"
-              role="group"
-              aria-label="Filter notes"
-            >
-              <Button
-                type="button"
-                size="sm"
-                variant={pinnedOnly ? "secondary" : "outline"}
-                aria-label="Pinned only"
-                aria-pressed={pinnedOnly}
-                onClick={() => setPinnedOnly((current) => !current)}
-              >
-                <PinIcon aria-hidden />
-                Pinned only
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                aria-label="Manage tags"
-                onClick={openTagManager}
-              >
-                <TagsIcon aria-hidden />
-                Manage tags
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                aria-label="Manage notebooks"
-                onClick={openNotebookManager}
-                className="min-h-11 md:min-h-0"
-              >
-                <BookOpenIcon aria-hidden />
-                Notebooks
-              </Button>
-              <span className="mx-1 h-5 w-px bg-border" aria-hidden />
-              <Button
-                type="button"
-                size="sm"
-                variant={activeNotebookFilter ? "outline" : "secondary"}
-                aria-label="All notebooks"
-                aria-pressed={!activeNotebookFilter}
-                onClick={() => setActiveNotebook("")}
-                className="min-h-11 md:min-h-0"
-              >
-                All notebooks
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={
-                  activeNotebookFilter === UNORGANIZED_NOTEBOOK
-                    ? "secondary"
-                    : "outline"
-                }
-                aria-label="Filter by Unorganized"
-                aria-pressed={activeNotebookFilter === UNORGANIZED_NOTEBOOK}
-                onClick={() => setActiveNotebook(UNORGANIZED_NOTEBOOK)}
-                className="min-h-11 rounded-full md:min-h-0"
-              >
-                Unorganized
-              </Button>
-              {notebooks.map((notebook) => {
-                const active = activeNotebookFilter === notebook.id;
-
-                return (
-                  <Button
-                    key={notebook.id}
-                    type="button"
-                    size="sm"
-                    variant={active ? "secondary" : "outline"}
-                    aria-label={`Filter by notebook ${notebook.name}`}
-                    aria-pressed={active}
-                    onClick={() => setActiveNotebook(notebook.id)}
-                    className="min-h-11 rounded-full md:min-h-0"
-                  >
-                    {notebook.name}
-                  </Button>
-                );
-              })}
-              {visibleAvailableTags.length > 0 && (
-                <>
-                  <span
-                    className="mx-1 h-5 w-px bg-border"
-                    aria-hidden
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={effectiveTags.length === 0 ? "secondary" : "outline"}
-                    aria-label="All tags"
-                    aria-pressed={effectiveTags.length === 0}
-                    onClick={() => setActiveTags([])}
-                  >
-                    All tags
-                  </Button>
-                  {visibleAvailableTags.map((tag) => {
-                    const active = effectiveTags.includes(tag);
-
-                    return (
-                      <Button
-                        key={tag}
-                        type="button"
-                        size="sm"
-                        variant={active ? "secondary" : "outline"}
-                        aria-label={`Filter by tag ${tag}`}
-                        aria-pressed={active}
-                        onClick={() =>
-                          setActiveTags((current) =>
-                            current.includes(tag)
-                              ? current.filter((item) => item !== tag)
-                              : [...current, tag],
-                          )
-                        }
-                        className="rounded-full"
-                      >
-                        #{tag}
-                      </Button>
-                    );
-                  })}
-                </>
-              )}
-            </div>
+            <FilterMenu
+              tags={visibleAvailableTags}
+              notebooks={notebooks}
+              pinnedOnly={pinnedOnly}
+              activeNotebook={activeNotebookFilter}
+              activeTags={effectiveTags}
+              onTogglePinned={() => setPinnedOnly((current) => !current)}
+              onSelectNotebook={setActiveNotebook}
+              onToggleTag={(tag) =>
+                setActiveTags((current) =>
+                  current.includes(tag)
+                    ? current.filter((item) => item !== tag)
+                    : [...current, tag],
+                )
+              }
+              onClearTags={() => setActiveTags([])}
+              onClearAll={clearFilters}
+            />
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
@@ -2820,25 +3571,24 @@ export function NotesApp({
                 <Label htmlFor="note-sort" className="text-xs text-muted-foreground">
                   Sort
                 </Label>
-                <select
+                <Combobox
                   id="note-sort"
+                  label="Sort notes"
                   value={viewState.sort}
-                  onChange={(event) => setViewSort(event.target.value as ViewSort)}
-                  className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                >
-                  {VIEW_SORTS.map((option) => (
-                    <option key={option} value={option}>
-                      {VIEW_SORT_LABELS[option]}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={(value) => setViewSort(value as ViewSort)}
+                  options={SORT_COMBOBOX_OPTIONS}
+                  align="end"
+                  className="h-9 w-40 rounded-md md:w-44"
+                  searchPlaceholder="Search sort options"
+                />
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
                   onClick={selectAllVisible}
-                  disabled={visibleNotes.length === 0}
+                  disabled={selectableNotes.length === 0}
                   aria-pressed={allVisibleSelected}
+                  title="Select all notes currently loaded in this view"
                   className="h-9 px-2 text-xs"
                 >
                   {allVisibleSelected ? "Clear selection" : "Select all"}
@@ -2854,6 +3604,14 @@ export function NotesApp({
               >
                 <span className="mr-1 text-sm font-medium">
                   {selectedIds.length} selected
+                </span>
+                <span
+                  data-bulk-selection-scope=""
+                  className="mr-1 text-xs text-muted-foreground"
+                >
+                  {selectedOutsideViewCount > 0
+                    ? `${selectedInViewCount} in this view · ${selectedOutsideViewCount} from other views`
+                    : `${selectableNotes.length} loaded in this view`}
                 </span>
                 <Button
                   type="button"
@@ -2877,21 +3635,17 @@ export function NotesApp({
                 <Label htmlFor="bulk-notebook" className="text-xs">
                   Move to
                 </Label>
-                <select
+                <Combobox
                   id="bulk-notebook"
+                  label="Notebook for selected notes"
+                  options={bulkNotebookOptions}
                   value={bulkNotebook}
-                  onChange={(event) => setBulkNotebook(event.target.value)}
-                  aria-label="Notebook for selected notes"
-                  className="h-11 rounded-md border border-input bg-background px-2 text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:h-9"
-                >
-                  <option value="">Choose...</option>
-                  <option value={UNORGANIZED_NOTEBOOK}>Unorganized</option>
-                  {notebooks.map((notebook) => (
-                    <option key={notebook.id} value={notebook.id}>
-                      {notebook.name}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="Choose..."
+                  clearLabel="Choose..."
+                  clearable
+                  onValueChange={setBulkNotebook}
+                  className="w-40 shrink-0 text-xs md:w-44"
+                />
                 <Button
                   type="button"
                   size="sm"
@@ -2903,19 +3657,40 @@ export function NotesApp({
                   Move
                 </Button>
                 <Separator orientation="vertical" className="h-5" />
+                <Label htmlFor="bulk-kind" className="text-xs">
+                  Set kind
+                </Label>
+                <Combobox
+                  id="bulk-kind"
+                  label="Kind for selected notes"
+                  options={BULK_KIND_OPTIONS}
+                  value={bulkKind}
+                  placeholder="Choose..."
+                  clearLabel="Choose..."
+                  clearable
+                  onValueChange={(value) => setBulkKind(value as NoteKind | "")}
+                  className="w-36 shrink-0 text-xs md:w-40"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void runBulkAction("setKind")}
+                  disabled={bulkBusy || !bulkKind}
+                  className="min-h-11 md:min-h-0"
+                >
+                  Change kind
+                </Button>
+                <Separator orientation="vertical" className="h-5" />
                 <TagsIcon className="size-3.5 text-muted-foreground" aria-hidden />
-                <Input
+                <TagPicker
+                  label="Tag for selected notes"
                   value={bulkTag}
-                  onChange={(event) => setBulkTag(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      void runBulkAction("addTag");
-                    }
-                  }}
-                  aria-label="Tag for selected notes"
+                  onChange={setBulkTag}
+                  availableTags={pickerTags}
                   placeholder="tag"
-                  className="h-8 w-24 text-xs"
+                  onEnter={() => void runBulkAction("addTag")}
+                  inputClassName="h-8 w-24 text-xs"
                 />
                 <Button
                   type="button"
@@ -2960,7 +3735,7 @@ export function NotesApp({
 
             {loading && notes.length === 0 ? (
               <div
-                className="grid grid-cols-1 gap-4 min-[360px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4"
+                className="grid grid-cols-1 gap-4 min-[520px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4"
                 aria-hidden
               >
                 {[0, 1, 2, 3].map((item) => (
@@ -3003,10 +3778,107 @@ export function NotesApp({
                   })}
                 </div>
               )
+            ) : viewState.kind === "reminders" ? (
+              reminderNotes.length === 0 ? (
+                emptyState
+              ) : (
+                <div
+                  data-view-reminders=""
+                  data-view-reminders-agenda=""
+                  className="grid gap-4"
+                >
+                  {reminderAgenda.map((group) => {
+                    const headingId = `${agendaGroupId}-${group.id}`;
+                    return (
+                      <section
+                        key={group.id}
+                        role="group"
+                        aria-labelledby={headingId}
+                        className="rounded-2xl border bg-card/40 p-4"
+                      >
+                        <div className="mb-3 flex items-center gap-2">
+                          <h2
+                            id={headingId}
+                            className="text-sm font-semibold"
+                          >
+                            {group.label}
+                          </h2>
+                          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                            {group.notes.length}
+                          </span>
+                        </div>
+                        <ul className="grid gap-2">
+                          {group.notes.map(renderReminderRow)}
+                        </ul>
+                      </section>
+                    );
+                  })}
+                </div>
+              )
+            ) : viewState.kind === "board" ? (
+              taskNotes.length === 0 ? (
+                emptyState
+              ) : (
+                <BoardView
+                  notes={taskNotes}
+                  notebooks={notebooks}
+                  preview={previewLinkHandlers}
+                  selectedIds={selectedIds}
+                  onToggleSelected={toggleSelected}
+                  onUpdateProperty={(note, patch) => {
+                    void updateTaskProperty(note, patch);
+                  }}
+                  onShowActions={(note, anchor) => toggleActions(note, anchor)}
+                  actionsOpenId={expandedActionsId}
+                  actionsMenuId={actionsMenuId}
+                  density={viewState.density}
+                  cardFields={viewState.cardFields}
+                  boardColumns={viewState.boardColumns}
+                />
+              )
+            ) : viewState.kind === "table" ? (
+              visibleNotes.length === 0 ? (
+                emptyState
+              ) : (
+                <TableView
+                  notes={visibleNotes}
+                  notebooks={notebooks}
+                  preview={previewLinkHandlers}
+                  selectedIds={selectedIds}
+                  onToggleSelected={toggleSelected}
+                  sort={viewState.sort}
+                  onSortChange={setViewSort}
+                  onUpdateProperty={(note, patch) => {
+                    void updateTaskProperty(note, patch);
+                  }}
+                  onUpdateFields={(note, patch) => {
+                    void updateNoteFields(note, patch);
+                  }}
+                  onShowActions={(note, anchor) => toggleActions(note, anchor)}
+                  actionsOpenId={expandedActionsId}
+                  actionsMenuId={actionsMenuId}
+                  density={viewState.density}
+                  cardFields={viewState.cardFields}
+                />
+              )
+            ) : viewState.kind === "calendar" ? (
+              <CalendarView
+                notes={visibleNotes}
+                notebooks={notebooks}
+                preview={previewLinkHandlers}
+                selectedIds={selectedIds}
+                onToggleSelected={toggleSelected}
+                onUpdateProperty={(note, patch) => {
+                  void updateTaskProperty(note, patch);
+                }}
+                onShowActions={(note, anchor) => toggleActions(note, anchor)}
+                actionsOpenId={expandedActionsId}
+                actionsMenuId={actionsMenuId}
+              />
             ) : visibleNotes.length === 0 ? (
               emptyState
             ) : !gridReady ? (
-                <div className="grid grid-cols-1 gap-4 min-[360px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
+                <div className="grid grid-cols-1 gap-4 min-[520px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
                   {visibleNotes.map(renderNoteCard)}
                 </div>
               ) : (
@@ -3020,7 +3892,7 @@ export function NotesApp({
                       key={row.key}
                       data-index={row.index}
                       ref={virtualizer.measureElement}
-                      className="absolute left-0 top-0 grid w-full grid-cols-1 gap-4 pb-4 min-[360px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4"
+                      className="absolute left-0 top-0 grid w-full grid-cols-1 gap-4 pb-4 min-[520px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4"
                       style={{
                         transform: `translateY(${row.start - virtualizer.options.scrollMargin}px)`,
                       }}
@@ -3050,13 +3922,25 @@ export function NotesApp({
 
       {actionsNote && actionsAnchor && (
         <NoteCardActions
+          key={actionsNote.id}
           note={actionsNote}
           anchor={actionsAnchor}
+          menuId={actionsMenuId}
+          notebooks={notebooks}
+          availableTags={visibleAvailableTags}
+          pendingAction={pendingAction}
           onClose={closeActions}
-          onCancelClose={cancelActionsClose}
           onEdit={startEditing}
-          onTogglePin={(note) => void togglePin(note)}
+          onTogglePin={(note) => void togglePinFromMenu(note)}
           onDelete={deleteNote}
+          onDuplicate={(note) => void duplicateNote(note)}
+          onConvertKind={(note, kind) => void convertNoteKind(note, kind)}
+          onPatchProperty={(note, patch, message) =>
+            void patchFromMenu(note, patch, message)
+          }
+          onUpdateFields={(note, patch) => void updateNoteFields(note, patch)}
+          onAddTag={(note, tag) => void addTagFromMenu(note, tag)}
+          onDismissReminder={(note) => void dismissReminderFromMenu(note)}
           autoFocus={actionsAutoFocus}
           onReturnFocus={returnFocusToActions}
         />
@@ -3070,6 +3954,13 @@ export function NotesApp({
           onCancelClose={cancelPreviewClose}
           onReturnFocus={returnFocusToPreview}
           autoFocus={previewAutoFocus}
+          variant={previewFromCalendar ? "calendar" : "default"}
+          trapFocus={!previewFromCalendar || previewOpenedByFocus}
+          notebookName={
+            previewFromCalendar && previewNote.notebookId
+              ? (notebooks.find((item) => item.id === previewNote.notebookId)?.name ?? null)
+              : null
+          }
         />
       )}
 
@@ -3082,11 +3973,12 @@ export function NotesApp({
         activeNotebook={activeNotebookFilter}
         canSave={drawerOpen && Boolean(form.title.trim())}
         currentView={viewState.kind}
-        onClose={() => setPaletteOpen(false)}
-        onNewNote={openDrawer}
+        onClose={() => {
+          setPaletteOpen(false);
+          paletteReturnFocusRef.current = null;
+        }}
+        onNewNote={openNoteKind}
         onSaveNote={() => void persistNote()}
-        onManageTags={openTagManager}
-        onManageNotebooks={openNotebookManager}
         onApplyTemplate={applyTemplate}
         onTogglePinnedFilter={() => setPinnedOnly((current) => !current)}
         onSelectView={selectWorkspaceView}
@@ -3102,26 +3994,17 @@ export function NotesApp({
         }}
         onOpenNote={startEditing}
         onNavigate={(href) => router.push(href)}
+        returnFocusRef={paletteReturnFocusRef}
       />
 
-      <TagManager
-        open={tagManagerOpen}
-        tags={visibleAvailableTags}
-        busy={tagManagerBusy}
-        error={tagManagerError}
-        onClose={() => setTagManagerOpen(false)}
-        onApply={(mode, source, target) => void applyTagEdit(mode, source, target)}
-      />
-
-      <NotebookManager
-        open={notebookManagerOpen}
-        notebooks={notebooks}
-        busy={notebookManagerBusy}
-        error={notebookManagerError}
-        onClose={() => setNotebookManagerOpen(false)}
-        onCreate={createNotebookAction}
-        onRename={renameNotebookAction}
-        onDelete={deleteNotebookAction}
+      <ShortcutsHelp
+        open={shortcutsOpen}
+        onOpenChange={(next) => {
+          setShortcutsOpen(next);
+          if (!next) shortcutsReturnFocusRef.current = null;
+        }}
+        trigger={false}
+        returnFocusRef={shortcutsReturnFocusRef}
       />
 
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex flex-col items-center gap-3 pb-[calc(1rem+var(--safe-bottom))] pr-[calc(1rem+var(--safe-right))] pl-[calc(1rem+var(--safe-left))]">
@@ -3132,18 +4015,23 @@ export function NotesApp({
             aria-live={toast.actionLabel ? undefined : "polite"}
             aria-label={toast.actionLabel ? toast.message : undefined}
             aria-atomic="true"
-            className="note-toast-enter pointer-events-auto flex w-[min(92vw,28rem)] items-center gap-3 rounded-xl border bg-popover px-4 py-3 text-sm text-popover-foreground shadow-xl"
+            className={cn(
+              "note-toast-enter pointer-events-auto flex w-[min(92vw,28rem)] items-center gap-3 rounded-xl border bg-popover px-4 py-3 text-sm text-popover-foreground shadow-xl",
+              toast.actionLabel && "border-surface-accent/50 bg-popover/95",
+            )}
           >
             <span className="flex-1">{toast.message}</span>
             {toast.actionLabel && (
               <Button
                 ref={toastActionRef}
                 type="button"
-                variant="ghost"
+                variant="outline"
                 size="sm"
+                data-toast-undo=""
                 onClick={() => toast.onAction?.()}
-                className="text-surface-accent"
+                className="min-h-11 gap-1.5 border-surface-accent/60 px-3 text-surface-accent hover:bg-surface-accent/10 md:min-h-8"
               >
+                <Undo2Icon className="size-4" aria-hidden />
                 {toast.actionLabel}
               </Button>
             )}
@@ -3204,33 +4092,139 @@ export function NotesApp({
                     Draft
                   </Badge>
                 )}
-                <span
-                  role="status"
-                  aria-live="polite"
-                  className="truncate text-[11px] text-muted-foreground"
-                >
+                <span className="truncate text-[11px] text-muted-foreground">
                   {draftStatusLabel}
                 </span>
               </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Collapse editor"
-                onClick={closeDrawer}
-                className="size-7"
-              >
-                <ChevronDownIcon className="size-4" />
-              </Button>
+              <div className="flex shrink-0 items-center gap-0.5">
+                {editingNote && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={
+                        editingNote.pinned ? "Unpin note" : "Pin note"
+                      }
+                      aria-pressed={editingNote.pinned}
+                      title={editingNote.pinned ? "Unpin note" : "Pin note"}
+                      disabled={saving}
+                      onClick={() => void togglePinFromMenu(editingNote)}
+                      className="size-11 md:size-7"
+                    >
+                      <PinIcon
+                        className={cn(
+                          "size-3.5",
+                          editingNote.pinned && "text-surface-accent",
+                        )}
+                      />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Duplicate note"
+                      title="Duplicate note"
+                      disabled={saving}
+                      onClick={() => void duplicateNote(editingNote)}
+                      className="size-11 md:size-7"
+                    >
+                      <CopyIcon className="size-3.5" />
+                    </Button>
+                    <Button
+                      ref={editorShareButtonRef}
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Share note"
+                      title="Share note"
+                      disabled={saving}
+                      onClick={() => void openEditorShare()}
+                      className="size-11 md:size-7"
+                    >
+                      <Share2Icon className="size-3.5" />
+                    </Button>
+                    <Button
+                      ref={editorHistoryButtonRef}
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Version history for ${editingNote.title || "Untitled note"}`}
+                      title="Version history"
+                      disabled={saving}
+                      onClick={() => setHistoryOpen(true)}
+                      className="size-11 md:size-7"
+                    >
+                      <HistoryIcon className="size-3.5" />
+                    </Button>
+                  </>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Collapse editor"
+                  onClick={closeDrawer}
+                  className="size-11 md:size-7"
+                >
+                  <ChevronDownIcon className="size-4" />
+                </Button>
+              </div>
             </div>
+            {error && (
+              <div
+                ref={editorErrorRef}
+                role="alert"
+                tabIndex={-1}
+                className="border-t border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive focus:outline-none"
+              >
+                {error}
+              </div>
+            )}
+            {recoveredDraft && (
+              <div
+                data-recovered-draft=""
+                role={recoveredDraft.kind === "recovered" ? "status" : "alert"}
+                className="flex flex-wrap items-center gap-2 border-t bg-muted/50 px-4 py-2 text-xs"
+              >
+                <span className="min-w-0 flex-1">
+                  {recoveredDraft.kind === "recovered"
+                    ? "Draft recovered from this device."
+                    : recoveredDraft.kind === "deleted"
+                      ? "The note this draft came from was deleted. It is now a new note draft."
+                      : "This note changed in another session after the draft was saved."}
+                </span>
+                {recoveredDraft.kind === "changed" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => applyRecoveredNote(recoveredDraft.note)}
+                  >
+                    Use saved note
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setRecoveredDraft(null)}
+                >
+                  Dismiss
+                </Button>
+              </div>
+            )}
           </div>
 
-            <form
-              onSubmit={handleFormSubmit}
-              aria-busy={saving}
+            <ScrollSlider
+              asChild
               className="overflow-y-auto overscroll-contain p-4"
-              style={editorFormStyle}
             >
+              <form
+                onSubmit={handleFormSubmit}
+                aria-busy={saving}
+                style={editorFormStyle}
+              >
               <div className="grid gap-4 md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
                 <div className="space-y-3">
                   <div className="space-y-1">
@@ -3250,58 +4244,47 @@ export function NotesApp({
                     />
                   </div>
 
-                  <div className="space-y-1">
-                    <Label htmlFor="note-tags">Tags</Label>
-                    <Input
-                      id="note-tags"
-                      value={form.tags}
-                      onChange={(event) => {
-                        markDraftDirty();
-                        setForm((current) => ({
-                          ...current,
-                          tags: event.target.value,
-                        }));
-                      }}
-                      placeholder="work, ideas, reading"
-                      aria-describedby="note-tags-help"
-                    />
-                    <p id="note-tags-help" className="text-xs text-muted-foreground">
-                      Comma separated, up to 10 tags. Properties are managed
-                      below.
-                    </p>
-                  </div>
+                  <TagPicker
+                    id="note-tags"
+                    label="Tags"
+                    value={form.tags}
+                    onChange={(next) => {
+                      markDraftDirty();
+                      setForm((current) => ({ ...current, tags: next }));
+                    }}
+                    availableTags={pickerTags}
+                    multiple
+                    description="Comma separated, up to 10 tags. Properties are managed below."
+                  />
 
                   <div className="space-y-1">
                     <Label htmlFor="note-notebook">Notebook</Label>
-                    <select
+                    <Combobox
                       id="note-notebook"
+                      label="Notebook"
+                      options={editorNotebookOptions}
                       value={form.notebookId ?? ""}
-                      onChange={(event) => {
+                      placeholder="Unorganized"
+                      onValueChange={(value) => {
                         markDraftDirty();
                         setForm((current) => ({
                           ...current,
-                          notebookId: event.target.value || null,
+                          notebookId: value || null,
                         }));
                       }}
-                      className="h-11 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:h-9"
-                    >
-                      <option value="">Unorganized</option>
-                      {notebooks.map((notebook) => (
-                        <option key={notebook.id} value={notebook.id}>
-                          {notebook.name}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </div>
 
                   <NotePropertiesPanel
+                    key={editingId ?? "new"}
                     tags={form.propertyTags}
                     disabled={saving}
-                    onChange={(next) => {
+                    onChange={(patch) => {
+                      if (!patch.tags) return;
                       markDraftDirty();
                       setForm((current) => ({
                         ...current,
-                        propertyTags: writePropertyTags(next, {}),
+                        propertyTags: writePropertyTags(patch.tags ?? [], {}),
                       }));
                     }}
                   />
@@ -3318,9 +4301,9 @@ export function NotesApp({
                       <Button
                         type="button"
                         variant="outline"
-                        onClick={cancelEditing}
+                        onClick={discardDraft}
                       >
-                        {editingId ? "Cancel" : "Clear"}
+                        Discard draft
                       </Button>
                     )}
                   </div>
@@ -3334,79 +4317,40 @@ export function NotesApp({
                       <Label htmlFor="note-content">Content</Label>
                     )}
                     <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        ref={imageInputRef}
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
-                        multiple
-                        className="hidden"
-                        tabIndex={-1}
-                        onChange={(event) => {
-                          const files = Array.from(event.target.files ?? []);
-                          if (files.length > 0) void uploadImageFiles(files);
-                        }}
-                      />
-                      <select
-                        aria-label="Insert template"
+                      <Combobox
+                        id="note-template"
+                        label="Insert template"
+                        placeholder="Template..."
+                        searchPlaceholder="Search templates..."
+                        options={NOTE_TEMPLATES.map((template) => ({
+                          value: template.id,
+                          label: template.label,
+                          description: template.description,
+                        }))}
                         value=""
-                        onChange={(event) => applyTemplate(event.target.value)}
-                        className="h-7 rounded-md border border-input bg-background px-2 text-[11px]"
-                      >
-                        <option value="">Template...</option>
-                        {NOTE_TEMPLATES.map((template) => (
-                          <option
-                            key={template.id}
-                            value={template.id}
-                            aria-label={`${template.label}: ${template.description}`}
-                          >
-                            {template.label}
-                          </option>
-                        ))}
-                      </select>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => imageInputRef.current?.click()}
-                        disabled={uploadingImage}
-                        className="h-7 px-2 text-[11px]"
-                      >
-                        <ImagePlusIcon className="size-3.5" aria-hidden />
-                        {uploadingImage ? "Uploading..." : "Image"}
-                      </Button>
-                      <div
-                        role="group"
-                        aria-label="Editor mode"
-                        className="flex rounded-md border p-0.5"
-                      >
-                        {(["write", "preview", "split"] as const).map((mode) => (
-                          <Button
-                            key={mode}
-                            type="button"
-                            size="sm"
-                            variant={editorMode === mode ? "secondary" : "ghost"}
-                            aria-pressed={editorMode === mode}
-                            onClick={() => setEditorMode(mode)}
-                            className="h-6 px-2 text-[11px]"
-                          >
-                            {mode === "write"
-                              ? "Write"
-                              : mode === "preview"
-                                ? "Preview"
-                                : "Split"}
-                          </Button>
-                        ))}
-                      </div>
+                        onValueChange={applyTemplate}
+                        align="start"
+                        width={280}
+                        className="h-7 w-auto px-2 text-[11px]"
+                      />
+                      <NoteEditorControls
+                        mode={editorMode}
+                        onModeChange={setEditorMode}
+                        onImageFiles={(files) => void uploadImageFiles(files)}
+                        uploadingImage={uploadingImage}
+                      />
                     </div>
                   </div>
 
                   <div
+                    data-editor-mode={editorMode}
                     className={cn(
                       "grid gap-3",
                       editorMode === "split" && "lg:grid-cols-2",
                     )}
                   >
                     {editorMode !== "preview" && (
+                      <div className="min-w-0 space-y-3">
                       <div
                         role="toolbar"
                         aria-label="Text formatting"
@@ -3418,10 +4362,21 @@ export function NotesApp({
                             type="button"
                             size="sm"
                             variant="ghost"
-                            aria-label={action.label}
-                            title={action.label}
+                            aria-label={`${action.label}: ${action.text}`}
+                            title={
+                              FORMAT_SHORTCUTS[action.id]
+                                ? `${action.label} (Ctrl/Cmd + ${action.id[0].toUpperCase()})`
+                                : action.label
+                            }
+                            aria-keyshortcuts={FORMAT_SHORTCUTS[action.id]}
                             onMouseDown={(event) => event.preventDefault()}
-                            onClick={() => handleFormatAction(action)}
+                            onClick={() => {
+                              if (action.id === "link") {
+                                openLinkDialog();
+                              } else {
+                                handleFormatAction(action);
+                              }
+                            }}
                             className={cn(
                               "h-6 px-2 text-[11px]",
                               action.textClass,
@@ -3431,14 +4386,15 @@ export function NotesApp({
                           </Button>
                         ))}
                       </div>
-                    )}
 
-                    {editorMode !== "preview" && slashQuery && slashOptions.length > 0 && (
+                    {slashQuery && slashOptions.length > 0 && (
                       <div className="rounded-lg border bg-popover p-1 shadow-lg">
                         <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
                           Slash commands
                         </p>
-                        <div
+                        <ScrollSlider
+                          as="div"
+                          size="sm"
                           id={slashListId}
                           role="listbox"
                           aria-label="Slash commands"
@@ -3469,15 +4425,20 @@ export function NotesApp({
                               </span>
                             </button>
                           ))}
-                        </div>
+                        </ScrollSlider>
                       </div>
                     )}
 
-                    {editorMode !== "preview" && (
-                      <Textarea
+                    <Textarea
                         ref={contentRef}
                         id="note-content"
                         value={form.content}
+                        maxLength={MAX_NOTE_CONTENT_LENGTH}
+                        aria-describedby={
+                          nearContentLimit
+                            ? "note-content-help note-content-limit"
+                            : "note-content-help"
+                        }
                         aria-controls={slashQuery ? slashListId : undefined}
                         aria-activedescendant={
                           slashQuery && slashOptions.length > 0
@@ -3495,10 +4456,46 @@ export function NotesApp({
                             event.target.selectionStart ?? event.target.value.length,
                           );
                         }}
+                        onSelect={(event) =>
+                          updateSlashQuery(
+                            event.currentTarget.value,
+                            event.currentTarget.selectionStart ??
+                              event.currentTarget.value.length,
+                          )
+                        }
+                        onClick={(event) =>
+                          updateSlashQuery(
+                            event.currentTarget.value,
+                            event.currentTarget.selectionStart ??
+                              event.currentTarget.value.length,
+                          )
+                        }
                         onKeyDown={(event) => {
+                          if (event.metaKey || event.ctrlKey) {
+                            const key = event.key.toLowerCase();
+                            if (key === "b" || key === "i") {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              const bold = key === "b";
+                              applyFormat(
+                                bold ? "**" : "_",
+                                bold ? "**" : "_",
+                                bold ? "bold text" : "italic text",
+                              );
+                              return;
+                            }
+                            if (key === "k") {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              openLinkDialog();
+                              return;
+                            }
+                          }
+
                           if (event.key === "Escape" && slashQuery) {
                             event.preventDefault();
                             event.stopPropagation();
+                            slashQueryKeyRef.current = null;
                             setSlashQuery(null);
                             return;
                           }
@@ -3538,56 +4535,82 @@ export function NotesApp({
                           imageDragActive && "border-surface-accent bg-surface-accent/5",
                         )}
                       />
+                      </div>
                     )}
 
                     {editorMode !== "write" && (
                       <div
                         className={cn(
-                          "rounded-lg border bg-background/50 p-3",
+                          "min-w-0 rounded-lg border bg-background/50 p-3",
                           editorMode === "preview" && "min-h-52",
                         )}
                       >
                         {editorMode === "split" && (
                           <p className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                            Preview
+                            <span className="lg:hidden">
+                              Write + preview below
+                            </span>
+                            <span className="hidden lg:inline">Preview</span>
                           </p>
                         )}
                         <MarkdownPreview
                           content={form.content}
-                          className="max-h-56 overflow-auto [&_code]:font-sans [&_pre]:font-sans"
+                          className="max-h-none [&_code]:font-sans [&_pre]:font-sans lg:max-h-56 lg:overflow-auto"
+                          scrollSlider
                         />
                       </div>
                     )}
                   </div>
 
-                  {editorImageIds.length > 0 && (
+                  {(editorImageIds.length > 0 ||
+                    stagedImageRemovals.length > 0) && (
                     <div className="rounded-lg border bg-background/40 p-3">
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                        Attached images · {editorImageIds.length}
-                      </p>
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        {editorImageIds.map((id) => (
-                          <div
-                            key={id}
-                            className="group relative overflow-hidden rounded-lg border bg-muted"
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                          Attached images · {editorImageIds.length}
+                        </p>
+                        {stagedImageRemovals.length > 0 && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={undoImageRemovals}
                           >
-                            <Image
-                              src={imageUrl(id)}
-                              alt="Attached image"
-                              width={64}
-                              height={64}
-                              unoptimized
-                              className="size-16 object-cover"
+                            <Undo2Icon className="size-3.5" aria-hidden />
+                            Undo image removals
+                          </Button>
+                        )}
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {editorImageIds.map((id, index) => (
+                          <div key={id} className="w-16 space-y-1">
+                            <div className="group relative overflow-hidden rounded-lg border bg-muted">
+                              <Image
+                                src={imageUrl(id)}
+                                alt={getImageAlt(form.content, id) || "Attached image"}
+                                width={64}
+                                height={64}
+                                unoptimized
+                                className="size-16 object-cover"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => removeEditorImage(id)}
+                                aria-label={`Remove attached image ${index + 1}: ${getImageAlt(form.content, id) || "Attached image"}`}
+                                className="touch-remove-control absolute inset-x-0 bottom-0 bg-background/90 py-0.5 text-[10px] font-medium text-destructive opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                            <Input
+                              aria-label={`Alt text for image ${index + 1}`}
+                              value={getImageAlt(form.content, id)}
+                              onChange={(event) =>
+                                changeImageAlt(id, event.target.value)
+                              }
+                              placeholder="Alt text"
+                              className="h-8 w-16 px-1.5 text-[11px]"
                             />
-                            <button
-                              type="button"
-                              onClick={() => void removeEditorImage(id)}
-                              disabled={removingImageId === id}
-                              aria-label="Remove attached image"
-                              className="touch-remove-control absolute inset-x-0 bottom-0 bg-background/90 py-0.5 text-[10px] font-medium text-destructive opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none disabled:opacity-100"
-                            >
-                              {removingImageId === id ? "..." : "Remove"}
-                            </button>
                           </div>
                         ))}
                       </div>
@@ -3595,13 +4618,29 @@ export function NotesApp({
                   )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                    <p>
-                      Markdown supported — headings, lists, images, tables, and
-                      task lists. Paste or drop images into the editor.
-                    </p>
-                    <p className="tabular-nums" aria-live="polite">
+                    <div className="space-y-1">
+                      <p id="note-content-help">
+                        Markdown supported — headings, lists, images, tables, and
+                        task lists. Paste or drop images into the editor.
+                      </p>
+                      {nearContentLimit && (
+                        <p
+                          id="note-content-limit"
+                          role="status"
+                          className="font-medium text-amber-600 dark:text-amber-400"
+                        >
+                          Approaching the content limit.{" "}
+                          <span aria-hidden="true">
+                            {Math.max(0, remainingContentChars).toLocaleString()}{" "}
+                            characters left.
+                          </span>
+                        </p>
+                      )}
+                    </div>
+                    <p data-note-length className="tabular-nums">
                       {wordCount} word{wordCount === 1 ? "" : "s"} ·{" "}
-                      {form.content.length.toLocaleString()}/20,000
+                      {form.content.length.toLocaleString()}/
+                      {MAX_NOTE_CONTENT_LENGTH.toLocaleString()}
                     </p>
                   </div>
                 </div>
@@ -3609,11 +4648,46 @@ export function NotesApp({
 
               <p className="mt-3 text-xs text-muted-foreground">
                 <kbd className="font-sans">Ctrl/Cmd + S</kbd> to save ·{" "}
-                <kbd className="font-sans">Esc</kbd> to cancel · drafts save
+                <kbd className="font-sans">Esc</kbd> to close · drafts save
                 automatically
               </p>
-            </form>
+              </form>
+            </ScrollSlider>
         </section>
+
+        <LinkDialog
+          open={Boolean(linkDialog)}
+          initialLabel={linkDialog?.label ?? ""}
+          onInsert={insertLink}
+          onClose={() => setLinkDialog(null)}
+        />
+
+        {editingNote && (
+          <>
+            <NoteHistory
+              key={`editor-${editingNote.id}`}
+              noteId={editingNote.id}
+              noteTitle={editingNote.title}
+              open={historyOpen}
+              onOpenChange={setHistoryOpen}
+              trigger={false}
+              returnFocusRef={editorHistoryButtonRef}
+              onRestored={restoreEditorFromHistory}
+            />
+            <ShareNote
+              key={`editor-share-${editingNote.id}`}
+              noteId={editingNote.id}
+              noteTitle={editingNote.title}
+              initialActive={shareActive}
+              initialExpiresAt={shareExpiresAt}
+              open={shareOpen}
+              onOpenChange={setShareOpen}
+              trigger={false}
+              returnFocusRef={editorShareButtonRef}
+              anchorRef={editorShareButtonRef}
+            />
+          </>
+        )}
 
         <Button
           ref={drawerToggleRef}
@@ -3621,21 +4695,23 @@ export function NotesApp({
           aria-expanded={drawerOpen}
           aria-controls="note-drawer"
           onClick={() => (drawerOpen ? closeDrawer() : openDrawer())}
-          className="pointer-events-auto rounded-full bg-surface-accent px-5 text-surface-accent-foreground shadow-lg transition-transform hover:bg-surface-accent/90 active:scale-[0.98] motion-reduce:transition-none"
+          className="pointer-events-auto h-11 gap-2.5 rounded-full bg-surface-accent px-6 text-[15px] text-surface-accent-foreground shadow-lg transition-transform hover:bg-surface-accent/90 active:scale-[0.98] motion-reduce:transition-none"
         >
           {drawerOpen ? (
-            <ChevronDownIcon aria-hidden />
+            <ChevronDownIcon className="size-5" aria-hidden />
           ) : editingId || formHasContent ? (
-            <PencilIcon aria-hidden />
+            <PencilIcon className="size-5" aria-hidden />
           ) : (
-            <PlusIcon aria-hidden />
+            <PlusIcon className="size-5" aria-hidden />
           )}
           {drawerOpen
             ? "Close editor"
             : editingId || formHasContent
               ? "Continue note"
               : "New note"}
-          {!drawerOpen && <ChevronUpIcon className="opacity-60" aria-hidden />}
+          {!drawerOpen && (
+            <ChevronUpIcon className="size-5 opacity-60" aria-hidden />
+          )}
         </Button>
       </div>
     </main>

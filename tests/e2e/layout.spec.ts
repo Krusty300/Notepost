@@ -1,6 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { createNote, uploadImage, waitForNotesGrid } from "./helpers";
+import {
+  createNote,
+  createNotebook,
+  uploadImage,
+  waitForNotesGrid,
+} from "./helpers";
 
 type CardGeometry = {
   top: number;
@@ -11,6 +16,22 @@ type CardGeometry = {
   radius: string;
   borderWidth: string;
   background: string;
+};
+
+type TaskCardMetrics = {
+  cardHeight: number;
+  bodyFitsVertically: boolean;
+  bodyFitsHorizontally: boolean;
+  badgeText: string | null;
+  summaryHeight: number;
+  summaryText: string | null;
+  summaryTitle: string | null;
+  metaText: string | null;
+  excerptHeight: number;
+  excerptHasText: boolean;
+  footerEndsInsideCard: boolean;
+  documentOverflows: boolean;
+  cardsInFirstRow: number;
 };
 
 async function cardGeometry(page: Page): Promise<CardGeometry[]> {
@@ -30,6 +51,52 @@ async function cardGeometry(page: Page): Promise<CardGeometry[]> {
       };
     }),
   );
+}
+
+async function taskCardMetrics(page: Page): Promise<TaskCardMetrics> {
+  return page.locator('[data-slot="card"]').first().evaluate((node) => {
+    const card = node as HTMLElement;
+    const find = (selector: string) =>
+      card.querySelector<HTMLElement>(selector);
+    const body = find("[data-note-card-body]");
+    const badges = find("[data-note-card-badges]");
+    const summary = find("[data-task-summary]");
+    const meta = find("[data-note-card-meta]");
+    const excerpt = find("[data-note-card-excerpt]");
+    const footer = find("[data-note-card-footer]");
+
+    return {
+      cardHeight: Math.round(card.getBoundingClientRect().height),
+      bodyFitsVertically: body
+        ? body.scrollHeight <= body.clientHeight + 1
+        : false,
+      bodyFitsHorizontally: body
+        ? body.scrollWidth <= body.clientWidth + 1
+        : false,
+      badgeText: badges?.textContent ?? null,
+      summaryHeight: summary
+        ? Math.round(summary.getBoundingClientRect().height)
+        : 0,
+      summaryText: summary?.textContent ?? null,
+      summaryTitle: summary?.getAttribute("title") ?? null,
+      metaText: meta?.textContent ?? null,
+      excerptHeight: excerpt
+        ? Math.round(excerpt.getBoundingClientRect().height)
+        : 0,
+      excerptHasText: (excerpt?.textContent?.trim().length ?? 0) > 0,
+      footerEndsInsideCard: footer
+        ? footer.getBoundingClientRect().bottom <=
+          card.getBoundingClientRect().bottom + 1
+        : false,
+      documentOverflows:
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth + 1,
+      cardsInFirstRow:
+        document
+          .querySelector("[data-index]")
+          ?.querySelectorAll('[data-slot="card"]').length ?? 0,
+    };
+  });
 }
 
 test("note cards keep even horizontal and vertical gutters", async ({ page }) => {
@@ -207,4 +274,140 @@ test("image cards display every zone with long content", async ({ page }) => {
   expect(metrics.bodyFitsHorizontally).toBe(true);
   expect(metrics.coverStartsInsideCard).toBe(true);
   expect(metrics.footerEndsInsideCard).toBe(true);
+});
+
+test("long-title cover cards keep tag borders fully visible", async ({
+  page,
+}) => {
+  const stamp = Date.now();
+  const image = await uploadImage(page.request);
+  const notebook = await createNotebook(page.request, `Reviews ${stamp}`);
+  const title = `‘The Boys’ Series Finale: Why Fans Are Divided By a Near Perfect Ending ${stamp}`;
+  await createNote(
+    page.request,
+    title,
+    `![cover](/api/images/${image.id})\n\nA long review body with enough text to fill the excerpt while the title wraps to two lines.`,
+    ["notepad", "hollywood", "randoms"],
+    notebook.id,
+  );
+
+  for (const width of [900, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/notes");
+    await waitForNotesGrid(page);
+    await page.getByRole("textbox", { name: "Search notes" }).fill(title);
+    await expect(page.getByRole("status").first()).toHaveText("1 note");
+
+    const card = page.locator('[data-slot="card"]').first();
+    await expect(card).toBeVisible();
+
+    const metrics = await card.evaluate((element) => {
+      const cardElement = element as HTMLElement;
+      const find = (selector: string) =>
+        cardElement.querySelector<HTMLElement>(selector);
+      const body = find("[data-note-card-body]");
+      const badges = find("[data-note-card-badges]");
+      const excerpt = find("[data-note-card-excerpt]");
+      const footer = find("[data-note-card-footer]");
+      const badgeRow = badges?.getBoundingClientRect();
+      const badgeRects = badges
+        ? [...badges.querySelectorAll('[data-slot="badge"]')].map((badge) =>
+            badge.getBoundingClientRect(),
+          )
+        : [];
+
+      return {
+        cardHeight: cardElement.getBoundingClientRect().height,
+        bodyFitsVertically: body
+          ? body.scrollHeight <= body.clientHeight + 1
+          : false,
+        bodyFitsHorizontally: body
+          ? body.scrollWidth <= body.clientWidth + 1
+          : false,
+        badgeHeight: badgeRow?.height ?? 0,
+        badgeChildrenFit:
+          badgeRow !== undefined &&
+          badgeRects.length > 0 &&
+          badgeRects.every(
+            (rect) =>
+              rect.top >= badgeRow.top - 1 &&
+              rect.bottom <= badgeRow.bottom + 1,
+          ),
+        excerptHeight: excerpt?.getBoundingClientRect().height ?? 0,
+        footerEndsInsideCard: footer
+          ? footer.getBoundingClientRect().bottom <=
+            cardElement.getBoundingClientRect().bottom + 1
+          : false,
+        documentOverflows:
+          document.documentElement.scrollWidth >
+          document.documentElement.clientWidth + 1,
+      };
+    });
+
+    const context = `width ${width}: ${JSON.stringify(metrics)}`;
+    expect(metrics.cardHeight, context).toBe(384);
+    expect(metrics.bodyFitsVertically, context).toBe(true);
+    expect(metrics.bodyFitsHorizontally, context).toBe(true);
+    expect(metrics.badgeHeight, context).toBeGreaterThanOrEqual(22);
+    expect(metrics.badgeHeight, context).toBeLessThanOrEqual(24);
+    expect(metrics.badgeChildrenFit, context).toBe(true);
+    expect(metrics.excerptHeight, context).toBeGreaterThanOrEqual(24);
+    expect(metrics.footerEndsInsideCard, context).toBe(true);
+    expect(metrics.documentOverflows, context).toBe(false);
+  }
+});
+
+test("task-rich note cards keep every zone visible from desktop to phone", async ({
+  page,
+}) => {
+  const stamp = Date.now();
+  const title = `Task card layout ${stamp}`;
+  await createNote(
+    page.request,
+    title,
+    "A body with enough content to fill the card excerpt and prove that task metadata does not hide it.",
+    [
+      "type/task",
+      "status/doing",
+      "priority/high",
+      "due/2026-12-01T11:30",
+      "remind/2026-12-01T11:00",
+      "recur/weekly",
+      "snooze/1h",
+      "release",
+    ],
+  );
+
+  for (const width of [1280, 900, 768, 520, 430, 375, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/notes");
+    await waitForNotesGrid(page);
+    await page.getByRole("textbox", { name: "Search notes" }).fill(title);
+    await expect(page.getByRole("status").first()).toHaveText("1 note", {
+      timeout: 15000,
+    });
+
+    const card = page.locator('[data-slot="card"]').first();
+    await expect(card.locator("[data-task-summary]")).toBeVisible();
+
+    const metrics = await taskCardMetrics(page);
+    const context = `width ${width}: ${JSON.stringify(metrics)}`;
+    expect(metrics.cardHeight, context).toBe(384);
+    expect(metrics.bodyFitsVertically, context).toBe(true);
+    expect(metrics.bodyFitsHorizontally, context).toBe(true);
+    expect(metrics.summaryHeight, context).toBeLessThanOrEqual(24);
+    expect(metrics.summaryText, context).toContain("In progress");
+    expect(metrics.summaryText, context).toContain("High priority");
+    expect(metrics.summaryText, context).toContain("+4");
+    expect(metrics.summaryTitle, context).toContain("Due 2026-12-01 · 11:30");
+    expect(metrics.badgeText, context).toContain("#release");
+    expect(metrics.badgeText, context).not.toContain("type/task");
+    expect(metrics.metaText, context).toContain("words");
+    expect(metrics.metaText, context).toContain("Updated");
+    expect(metrics.excerptHeight, context).toBeGreaterThanOrEqual(24);
+    expect(metrics.excerptHasText, context).toBe(true);
+    expect(metrics.footerEndsInsideCard, context).toBe(true);
+    expect(metrics.documentOverflows, context).toBe(false);
+    expect(metrics.cardsInFirstRow, context).toBe(1);
+  }
 });

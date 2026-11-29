@@ -64,12 +64,30 @@ describe("view state parsing", () => {
     ).toBeNull();
   });
 
+  it("normalizes older states that predate layout preferences", () => {
+    const legacy = {
+      version: 1,
+      kind: "board",
+      defaultKind: "board",
+      filters: createDefaultViewState().filters,
+      sort: "pinned",
+      groupBy: "status",
+      savedViewId: null,
+    };
+
+    expect(parseViewState(legacy)).toEqual(createDefaultViewState("board"));
+  });
+
   it("creates independent default states", () => {
     const first = createDefaultViewState();
     const second = createDefaultViewState();
 
     first.filters.tags.push("work");
+    second.cardFields.pop();
+    second.boardColumns.columns.pop();
     expect(second.filters.tags).toEqual([]);
+    expect(first.cardFields).toHaveLength(7);
+    expect(first.boardColumns.columns).toHaveLength(5);
   });
 
   it("allows an incomplete due range while a date input is edited", () => {
@@ -150,6 +168,30 @@ describe("local view persistence", () => {
     expect(readSavedViews(userId)).toEqual([savedView]);
     expect(storage.getItem(viewStateStorageKey(userId))).toContain('"table"');
     expect(storage.getItem(savedViewsStorageKey(userId))).toContain("Table work");
+  });
+
+  it("does not commit a view when localStorage rejects the write", () => {
+    class RejectingStorage extends MemoryStorage {
+      override setItem() {
+        throw new Error("Quota exceeded");
+      }
+    }
+
+    const dispatchEvent = vi.fn(() => true);
+    vi.stubGlobal("window", {
+      localStorage: new RejectingStorage(),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent,
+    });
+
+    const userId = `failed-view-user-${Date.now()}`;
+    const state = createDefaultViewState("table");
+
+    expect(readViewState(userId)).toEqual(createDefaultViewState());
+    expect(writeViewState(userId, state)).toBe(false);
+    expect(readViewState(userId)).toEqual(createDefaultViewState());
+    expect(dispatchEvent).not.toHaveBeenCalled();
   });
 
   it("falls back to defaults and ignores invalid persisted values", () => {

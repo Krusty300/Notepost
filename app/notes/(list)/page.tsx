@@ -4,6 +4,7 @@ import { NotesApp } from "@/components/notes-app";
 import { NOTE_PAGE_SIZE } from "@/lib/notes-shared";
 import { getNotesPage } from "@/lib/notes-query";
 import { getCurrentUser } from "@/lib/session";
+import { getTags } from "@/lib/tag-directory";
 
 export const metadata: Metadata = {
   title: "Your notes",
@@ -36,6 +37,7 @@ export default async function NotesPage() {
       initialNotes={initialPage.notes}
       initialTags={initialPage.tags}
       initialNotebooks={initialPage.notebooks}
+      initialTagDirectory={await getTags(user.id)}
       initialNextCursor={initialPage.nextCursor}
     />
   );

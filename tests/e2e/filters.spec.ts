@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { createNote } from "./helpers";
+import { createNote, openFilterMenu } from "./helpers";
 
 type NotesPage = {
   notes: Array<{ id: string; title: string; tags: string[]; pinned: boolean }>;
@@ -30,8 +30,9 @@ test("tag chips require every selected tag", async ({ page }) => {
 
   await page.goto("/notes");
   await page.getByRole("textbox", { name: "Search notes" }).fill(stamp);
-  await page.getByRole("button", { name: `Filter by tag ${alpha}` }).click();
-  await page.getByRole("button", { name: `Filter by tag ${beta}` }).click();
+  const menu = await openFilterMenu(page);
+  await menu.getByRole("button", { name: `Filter by tag ${alpha}` }).click();
+  await menu.getByRole("button", { name: `Filter by tag ${beta}` }).click();
 
   const both = page
     .locator('[data-slot="card"]')
@@ -70,8 +71,9 @@ test("pinned-only combines with search and tag filters", async ({ page }) => {
 
   await page.goto("/notes");
   await page.getByRole("textbox", { name: "Search notes" }).fill(stamp);
-  await page.getByRole("button", { name: "Pinned only" }).click();
-  await page.getByRole("button", { name: `Filter by tag ${tag}` }).click();
+  const menu = await openFilterMenu(page);
+  await menu.getByRole("button", { name: "Pinned only" }).click();
+  await menu.getByRole("button", { name: `Filter by tag ${tag}` }).click();
 
   await expect(
     page

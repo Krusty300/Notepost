@@ -85,12 +85,13 @@ export async function POST(request: Request) {
     }
 
     for (const image of importedImages) {
+      const bytes = Buffer.from(image.data, "base64");
       const created = await tx.noteImage.create({
         data: {
           name: image.name,
           mimeType: image.mimeType,
-          size: image.size,
-          data: new Uint8Array(Buffer.from(image.data, "base64")),
+          size: bytes.byteLength,
+          data: new Uint8Array(bytes),
           userId: user.id,
           ...(image.createdAt ? { createdAt: new Date(image.createdAt) } : {}),
         },

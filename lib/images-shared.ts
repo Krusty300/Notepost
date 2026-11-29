@@ -94,21 +94,106 @@ function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export function stripImageReferences(content: string, imageId: string) {
-  const target = escapeRegExp(`${IMAGE_URL_PREFIX}${imageId}`);
-  // Match the image URL rather than a bare id, and keep each match on one
-  // line, so unrelated text is preserved when an image is removed.
+export type ImageReferenceSpan = {
+  start: number;
+  text: string;
+};
+
+function imageTarget(imageId: string) {
+  // Require an id boundary so removing `img` cannot touch `/api/images/img2`.
+  return `${escapeRegExp(`${IMAGE_URL_PREFIX}${imageId}`)}(?![A-Za-z0-9_-])`;
+}
+
+function imageMarkdownPattern(imageId: string) {
+  return new RegExp(
+    `!\\[((?:\\\\.|[^\\\\\\]\\n])*)\\]\\(([^)\\n]*${imageTarget(imageId)}[^)\\n]*)\\)`,
+    "g",
+  );
+}
+
+function escapeAlt(alt: string) {
+  return alt
+    .replace(/\\/g, "\\\\")
+    .replace(/\[/g, "\\[")
+    .replace(/\]/g, "\\]")
+    .replace(/[\r\n]+/g, " ");
+}
+
+function unescapeAlt(alt: string) {
+  return alt.replace(/\\([\\\[\]])/g, "$1");
+}
+
+/** Find the exact text ranges that reference an image, without normalizing the note. */
+export function findImageReferenceSpans(content: string, imageId: string) {
+  const target = imageTarget(imageId);
   const patterns = [
-    new RegExp(`!\\[[^\\]\\n]*\\]\\([^)\\n]*${target}[^)\\n]*\\)`, "g"),
-    new RegExp(`\\[[^\\]\\n]*\\]\\([^)\\n]*${target}[^)\\n]*\\)`, "g"),
+    new RegExp(
+      `!\\[(?:\\\\.|[^\\\\\\]\\n])*\\]\\([^)\\n]*${target}[^)\\n]*\\)`,
+      "g",
+    ),
+    new RegExp(
+      `\\[(?:\\\\.|[^\\\\\\]\\n])*\\]\\([^)\\n]*${target}[^)\\n]*\\)`,
+      "g",
+    ),
     new RegExp(`<?[^\\s<>]*${target}[^\\s<>]*>?`, "g"),
   ];
+  const spans: ImageReferenceSpan[] = [];
 
-  return patterns
-    .reduce((value, pattern) => value.replace(pattern, ""), content)
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  for (const pattern of patterns) {
+    for (const match of content.matchAll(pattern)) {
+      if (typeof match.index !== "number") continue;
+      const start = match.index;
+      const end = start + match[0].length;
+      const overlaps = spans.some(
+        (span) => start < span.start + span.text.length && end > span.start,
+      );
+      if (!overlaps) spans.push({ start, text: match[0] });
+    }
+  }
+
+  return spans.sort((a, b) => a.start - b.start);
+}
+
+export function removeImageSpans(content: string, spans: ImageReferenceSpan[]) {
+  let next = content;
+  for (const span of [...spans].sort((a, b) => b.start - a.start)) {
+    if (span.start < 0 || span.start >= next.length) continue;
+    const end = Math.min(span.start + span.text.length, next.length);
+    next = next.slice(0, span.start) + next.slice(end);
+  }
+  return next;
+}
+
+export function restoreImageSpans(content: string, spans: ImageReferenceSpan[]) {
+  let next = content;
+  // Insert in the original order: after earlier spans are restored, the
+  // string is long enough for every later span's original index again.
+  for (const span of [...spans].sort((a, b) => a.start - b.start)) {
+    const start = Math.min(Math.max(span.start, 0), next.length);
+    next = next.slice(0, start) + span.text + next.slice(start);
+  }
+  return next;
+}
+
+export function getImageAlt(content: string, imageId: string) {
+  for (const match of content.matchAll(imageMarkdownPattern(imageId))) {
+    return unescapeAlt(match[1] ?? "");
+  }
+  return "";
+}
+
+export function setImageAlt(content: string, imageId: string, alt: string) {
+  const escaped = escapeAlt(alt);
+  return content.replace(
+    imageMarkdownPattern(imageId),
+    (_match, _alt: string, url: string) => `![${escaped}](${url})`,
+  );
+}
+
+export function stripImageReferences(content: string, imageId: string) {
+  // Use the same exact-span logic as staged editor removals. Do not normalize
+  // whitespace or trim: removing one attachment should not rewrite the rest.
+  return removeImageSpans(content, findImageReferenceSpans(content, imageId));
 }
 
 export function base64ToBytes(value: string) {

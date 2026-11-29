@@ -10,11 +10,14 @@ import {
   Trash2Icon,
 } from "lucide-react";
 
+import { TaskPropertyBadges } from "@/components/task-property-badges";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { ViewSwitcher } from "@/components/view-switcher";
+import { visibleTags } from "@/lib/note-properties";
 import {
+  formatExactDate,
   formatRelativeDate,
   type Note,
 } from "@/lib/notes-shared";
@@ -191,6 +194,7 @@ export function TrashApp({ userId, notes: initialNotes }: TrashAppProps) {
           <ul className="space-y-3">
             {notes.map((note) => {
               const busy = busyId === note.id;
+              const displayTags = visibleTags(note.tags);
 
               return (
                 <li key={note.id}>
@@ -206,11 +210,12 @@ export function TrashApp({ userId, notes: initialNotes }: TrashAppProps) {
                             {note.deletedAt && (
                               <span className="sr-only">
                                 {" "}
-                                ({new Date(note.deletedAt).toLocaleString()})
+                                ({formatExactDate(note.deletedAt)})
                               </span>
                             )}
                           </span>
-                          {note.tags.slice(0, 3).map((tag) => (
+                          <TaskPropertyBadges tags={note.tags} max={2} />
+                          {displayTags.slice(0, 3).map((tag) => (
                             <Badge
                               key={tag}
                               variant="secondary"
@@ -219,6 +224,9 @@ export function TrashApp({ userId, notes: initialNotes }: TrashAppProps) {
                               #{tag}
                             </Badge>
                           ))}
+                          {displayTags.length > 3 && (
+                            <span>+{displayTags.length - 3}</span>
+                          )}
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
