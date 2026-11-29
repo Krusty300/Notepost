@@ -16,12 +16,15 @@ import {
   DownloadIcon,
   EllipsisIcon,
   EyeIcon,
+  FileTextIcon,
   HistoryIcon,
+  ImagesIcon,
   ListIcon,
   Maximize2Icon,
   Minimize2Icon,
   PencilIcon,
   PinIcon,
+  PrinterIcon,
   SearchIcon,
   Share2Icon,
   SlidersHorizontalIcon,
@@ -39,7 +42,12 @@ import type { TaskPropertyField } from "@/components/task-form-popover";
 import { ViewSwitcher } from "@/components/view-switcher";
 import { Button } from "@/components/ui/button";
 import { ScrollSlider } from "@/components/ui/scroll-slider";
-import { notePreviewHref, type Note, type Notebook } from "@/lib/notes-shared";
+import {
+  notePreviewHref,
+  type Note,
+  type NoteRevision,
+  type Notebook,
+} from "@/lib/notes-shared";
 import { useAnchoredPosition } from "@/lib/use-anchored-position";
 import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
@@ -57,6 +65,7 @@ type NoteDetailActionsMenuProps = {
   shareActive: boolean;
   shareExpiresAt: string | null;
   copied: boolean;
+  copiedText: boolean;
   busy: boolean;
   propertiesBusy: boolean;
   propertiesField: TaskPropertyField | null;
@@ -68,8 +77,13 @@ type NoteDetailActionsMenuProps = {
   onTogglePin: () => void;
   onEdit: () => void;
   onCopy: () => void;
+  onCopyText: () => void;
   onDownload: () => void;
+  onDownloadArchive: () => void;
+  onDownloadHtml: () => void;
+  onPrint: () => void;
   onDelete: () => void;
+  onRestoreDraft: (revision: NoteRevision) => void;
   onOpenProperties: (field?: TaskPropertyField) => void;
   onOpenContents: (returnFocus?: HTMLElement | null) => void;
   onOpenFind: (returnFocus?: HTMLElement | null) => void;
@@ -178,6 +192,7 @@ export function NoteDetailActionsMenu({
   shareActive,
   shareExpiresAt,
   copied,
+  copiedText,
   busy,
   propertiesBusy,
   propertiesField,
@@ -187,8 +202,13 @@ export function NoteDetailActionsMenu({
   onTogglePin,
   onEdit,
   onCopy,
+  onCopyText,
   onDownload,
+  onDownloadArchive,
+  onDownloadHtml,
+  onPrint,
   onDelete,
+  onRestoreDraft,
   onOpenProperties,
   onOpenContents,
   onOpenFind,
@@ -428,7 +448,18 @@ export function NoteDetailActionsMenu({
                   onClick={() => openDialog(setShareOpen)}
                 />
                 <ActionRow
-                  label={copied ? "Copied" : "Copy"}
+                  label={copiedText ? "Copied text" : "Copy as text"}
+                  icon={
+                    copiedText ? (
+                      <CheckIcon className="size-4" />
+                    ) : (
+                      <FileTextIcon className="size-4" />
+                    )
+                  }
+                  onClick={onCopyText}
+                />
+                <ActionRow
+                  label={copied ? "Copied Markdown" : "Copy as Markdown"}
                   icon={
                     copied ? (
                       <CheckIcon className="size-4" />
@@ -439,9 +470,35 @@ export function NoteDetailActionsMenu({
                   onClick={onCopy}
                 />
                 <ActionRow
-                  label=".md"
+                  label="Markdown (.md)"
                   icon={<DownloadIcon className="size-4" />}
                   onClick={onDownload}
+                />
+                <ActionRow
+                  label="Markdown + images (.zip)"
+                  icon={<ImagesIcon className="size-4" />}
+                  hint="Bundle this note with its attachments"
+                  onClick={() => {
+                    closeMenu();
+                    onDownloadArchive();
+                  }}
+                />
+                <ActionRow
+                  label="HTML (.html)"
+                  icon={<FileTextIcon className="size-4" />}
+                  hint="Standalone file with embedded images"
+                  onClick={() => {
+                    closeMenu();
+                    onDownloadHtml();
+                  }}
+                />
+                <ActionRow
+                  label="Print note"
+                  icon={<PrinterIcon className="size-4" />}
+                  onClick={() => {
+                    closeMenu();
+                    onPrint();
+                  }}
                 />
               </ActionSection>
 
@@ -465,11 +522,13 @@ export function NoteDetailActionsMenu({
         key={historySession}
         noteId={note.id}
         noteTitle={note.title}
+        currentNote={note}
         open={historyOpen}
         onOpenChange={setHistoryOpen}
         trigger={false}
         returnFocusRef={triggerRef}
         onRestored={onRestored}
+        onRestoreDraft={onRestoreDraft}
       />
 
       <ShareNote

@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  isValidElement,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
 import Markdown, {
   defaultUrlTransform,
@@ -12,10 +18,23 @@ import rehypeSanitize, {
 } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import type { PluggableList } from "unified";
-import { CheckIcon, LinkIcon } from "lucide-react";
+import {
+  AlertCircleIcon,
+  CheckIcon,
+  CopyIcon,
+  InfoIcon,
+  LightbulbIcon,
+  LinkIcon,
+} from "lucide-react";
 
 import { ScrollSlider } from "@/components/ui/scroll-slider";
 import { rehypeChecklistLines } from "@/lib/checklists";
+import {
+  CALLOUT_KINDS,
+  CALLOUT_LABELS,
+  rehypeNoteCallouts,
+  type CalloutKind,
+} from "@/lib/note-callouts";
 import { rehypeFindMatches } from "@/lib/note-find";
 import { rehypeNoteHeadingIds } from "@/lib/note-toc";
 import { rehypeWikiLinks, type WikiLinkMap } from "@/lib/wiki-links";
@@ -32,6 +51,11 @@ const markdownSchema: Schema = {
       ...(defaultSchema.attributes?.a ?? []),
       ["className", "note-wiki-link"],
       "dataNoteLink",
+    ],
+    blockquote: [
+      ...(defaultSchema.attributes?.blockquote ?? []),
+      "dataNoteCallout",
+      "dataNoteCalloutTitle",
     ],
     h1: [...(defaultSchema.attributes?.h1 ?? []), "id"],
     h2: [...(defaultSchema.attributes?.h2 ?? []), "id"],
@@ -120,6 +144,134 @@ const H1 = (props: HeadingProps) => <Heading level={1} {...props} />;
 const H2 = (props: HeadingProps) => <Heading level={2} {...props} />;
 const H3 = (props: HeadingProps) => <Heading level={3} {...props} />;
 
+function withoutNode<T extends { node?: unknown }>(props: T) {
+  const { node, ...rest } = props;
+  void node;
+  return rest;
+}
+
+function childText(children: React.ReactNode): string {
+  if (typeof children === "string" || typeof children === "number") {
+    return String(children);
+  }
+  if (Array.isArray(children)) {
+    return children.map(childText).join("");
+  }
+  if (isValidElement<{ children?: React.ReactNode }>(children)) {
+    return childText(children.props.children);
+  }
+  return "";
+}
+
+function codeLanguage(children: React.ReactNode) {
+  if (!isValidElement<{ className?: string }>(children)) return "";
+  const match = /language-([\w+#.-]+)/.exec(children.props.className ?? "");
+  return match?.[1] ?? "";
+}
+
+/** A sanitized code block with copy affordances and a themed horizontal rail. */
+function CodeBlock({
+  children,
+  className,
+  ...props
+}: React.ComponentProps<"pre"> & { node?: unknown }) {
+  const preProps = withoutNode(props);
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const language = codeLanguage(children);
+  const code = childText(children).replace(/\n$/, "");
+
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    },
+    [],
+  );
+
+  async function copyCode() {
+    if (typeof window === "undefined") return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard access can be blocked; the code remains selectable by hand.
+    }
+  }
+
+  return (
+    <div className="note-code-block group/code my-3 overflow-hidden rounded-xl border border-border bg-muted/40">
+      <div className="flex min-h-8 items-center justify-between gap-2 border-b border-border/70 bg-muted/60 px-3 py-1">
+        <span className="truncate font-sans text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+          {language || "Text"}
+        </span>
+        <button
+          type="button"
+          data-note-code-copy=""
+          aria-label={copied ? "Copied code" : "Copy code"}
+          title={copied ? "Copied code" : "Copy code"}
+          onClick={() => void copyCode()}
+          className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground transition hover:bg-background/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 motion-reduce:transition-none"
+        >
+          {copied ? (
+            <CheckIcon className="size-3" aria-hidden />
+          ) : (
+            <CopyIcon className="size-3" aria-hidden />
+          )}
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <ScrollSlider asChild orientation="horizontal" size="sm">
+        <pre {...preProps} className={cn("note-code-block-pre", className)}>
+          {children}
+        </pre>
+      </ScrollSlider>
+    </div>
+  );
+}
+
+function CalloutIcon({ kind }: { kind: CalloutKind }) {
+  if (kind === "warning") {
+    return (
+      <AlertCircleIcon
+        className="mt-px size-3.5 shrink-0 text-warning"
+        aria-hidden
+      />
+    );
+  }
+  if (kind === "tip") {
+    return <LightbulbIcon className="mt-px size-3.5 shrink-0" aria-hidden />;
+  }
+  return <InfoIcon className="mt-px size-3.5 shrink-0" aria-hidden />;
+}
+
+function Callout({
+  kind,
+  title,
+  children,
+  ...props
+}: React.ComponentProps<"blockquote"> & {
+  kind: CalloutKind;
+  title: string;
+  node?: unknown;
+}) {
+  const blockquoteProps = withoutNode(props);
+  return (
+    <blockquote
+      {...blockquoteProps}
+      data-note-callout={kind}
+      className={cn("note-callout", `note-callout-${kind}`, props.className)}
+    >
+      <p className="note-callout-title">
+        <CalloutIcon kind={kind} />
+        <span>{title}</span>
+      </p>
+      <div className="note-callout-body">{children}</div>
+    </blockquote>
+  );
+}
+
 type ChecklistMode = {
   disabled?: boolean;
   onToggle: (line: number, checked: boolean) => void;
@@ -204,6 +356,7 @@ export function MarkdownPreview({
       [
         rehypeNoteHeadingIds,
         rehypeChecklistLines,
+        rehypeNoteCallouts,
         ...(wikiLinks && Object.keys(wikiLinks).length > 0
           ? [[rehypeWikiLinks, wikiLinks] as const]
           : []),
@@ -241,6 +394,45 @@ export function MarkdownPreview({
           </a>
         );
       },
+      blockquote: ({ children, ...props }) => {
+        const clean = withoutNode(props);
+        const attributes = clean as Record<string, unknown>;
+        const kind = CALLOUT_KINDS.find(
+          (item) => item === attributes["data-note-callout"],
+        );
+        if (!kind) {
+          return (
+            <blockquote {...clean} className={cn("note-quote", clean.className)}>
+              {children}
+            </blockquote>
+          );
+        }
+        const rawTitle = attributes["data-note-callout-title"];
+        const title =
+          typeof rawTitle === "string" && rawTitle.trim()
+            ? rawTitle
+            : CALLOUT_LABELS[kind];
+        const calloutProps = { ...clean } as Record<string, unknown>;
+        delete calloutProps["data-note-callout"];
+        delete calloutProps["data-note-callout-title"];
+        return (
+          <Callout
+            {...(calloutProps as React.ComponentProps<"blockquote">)}
+            kind={kind}
+            title={title}
+          >
+            {children}
+          </Callout>
+        );
+      },
+      details: ({ children, ...props }) => {
+        const clean = withoutNode(props);
+        return (
+          <details {...clean} className={cn("note-collapsible", clean.className)}>
+            {children}
+          </details>
+        );
+      },
       h1: H1,
       h2: H2,
       h3: H3,
@@ -250,6 +442,7 @@ export function MarkdownPreview({
         <img src={src} alt={alt ?? ""} loading="lazy" decoding="async" />
       ),
       input: (props) => <TaskCheckbox {...props} checklist={checklist} />,
+      pre: CodeBlock,
     }),
     [checklist, wikiLinksSoft],
   );

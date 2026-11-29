@@ -158,6 +158,7 @@ import {
   notebookFilterValue,
   type BulkAction,
   type Note,
+  type NoteRevision,
   type NoteSort,
   type Notebook,
   type Tag,
@@ -2703,6 +2704,27 @@ export function NotesApp({
     [markDraftDirty, showToast],
   );
 
+  const loadRevisionIntoDraft = useCallback(
+    (revision: NoteRevision) => {
+      const split = splitNoteTags(revision.tags);
+      markDraftDirty();
+      setForm({
+        title: revision.title,
+        content: revision.content,
+        tags: split.tags.join(", "),
+        propertyTags: split.propertyTags,
+        notebookId: editingNote?.notebookId ?? null,
+      });
+      setDraftBaseUpdatedAt(editingNote?.updatedAt ?? "");
+      setRecoveredDraft(null);
+      setHistoryOpen(false);
+      showToast({
+        message: "Loaded the version into your draft. Review before saving.",
+      });
+    },
+    [editingNote?.notebookId, editingNote?.updatedAt, markDraftDirty, showToast],
+  );
+
   const convertNoteKind = useCallback(
     async (note: Note, kind: Exclude<NoteKind, "note">) => {
       const nextTags = writeKindPropertyTags(
@@ -4668,11 +4690,13 @@ export function NotesApp({
               key={`editor-${editingNote.id}`}
               noteId={editingNote.id}
               noteTitle={editingNote.title}
+              currentNote={editingNote}
               open={historyOpen}
               onOpenChange={setHistoryOpen}
               trigger={false}
               returnFocusRef={editorHistoryButtonRef}
               onRestored={restoreEditorFromHistory}
+              onRestoreDraft={loadRevisionIntoDraft}
             />
             <ShareNote
               key={`editor-share-${editingNote.id}`}

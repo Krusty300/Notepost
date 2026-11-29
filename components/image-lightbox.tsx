@@ -3,14 +3,21 @@
 import {
   useEffect,
   useRef,
+  useState,
   useSyncExternalStore,
 } from "react";
 import Image from "next/image";
 import { createPortal } from "react-dom";
-import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  DownloadIcon,
+  LoaderCircleIcon,
+  XIcon,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { imageUrl } from "@/lib/images-shared";
+import { imageUrl, safeImageName } from "@/lib/images-shared";
 import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 
@@ -29,6 +36,37 @@ const noopSubscribe = () => () => {};
 const clientSnapshot = () => true;
 const serverSnapshot = () => false;
 
+const IMAGE_EXTENSIONS: Record<string, string> = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/webp": ".webp",
+  "image/gif": ".gif",
+  "image/avif": ".avif",
+};
+
+function imageDownloadName(image: LightboxImage, mimeType: string) {
+  const base =
+    safeImageName(image.alt || `note-image-${image.id}`)
+      .replace(/[^a-zA-Z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 80) || "note-image";
+  return `${base}${IMAGE_EXTENSIONS[mimeType] ?? ""}`;
+}
+
+async function downloadImage(image: LightboxImage) {
+  const response = await fetch(imageUrl(image.id));
+  if (!response.ok) throw new Error("Could not download this image.");
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = imageDownloadName(image, blob.type);
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 /**
  * Full-size image viewer for note detail. It portals above both the page and
  * the intercepted slide-over panel, so focus and Escape are owned by the
@@ -40,6 +78,7 @@ export function ImageLightbox({
   onIndexChange,
 }: ImageLightboxProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const [downloading, setDownloading] = useState(false);
   const mounted = useSyncExternalStore(
     noopSubscribe,
     clientSnapshot,
@@ -109,6 +148,26 @@ export function ImageLightbox({
                 {index + 1} / {images.length}
               </span>
             )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Download image"
+              title="Download image"
+              data-note-image-lightbox-download=""
+              disabled={downloading}
+              className="text-white hover:bg-white/15 hover:text-white disabled:opacity-50"
+              onClick={() => {
+                setDownloading(true);
+                void downloadImage(current).finally(() => setDownloading(false));
+              }}
+            >
+              {downloading ? (
+                <LoaderCircleIcon className="animate-spin" aria-hidden />
+              ) : (
+                <DownloadIcon aria-hidden />
+              )}
+            </Button>
             <Button
               type="button"
               variant="ghost"

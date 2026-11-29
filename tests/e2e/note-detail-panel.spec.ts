@@ -428,6 +428,14 @@ test("image tiles open a viewer above the panel and restore focus", async ({
   await expect(panel).toBeVisible();
   await expect(viewer.getByRole("img", { name: "panel-image" })).toBeVisible();
 
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    viewer.getByRole("button", { name: "Download image" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(
+    /^panel-image\.(png|jpe?g|webp|gif|avif)$/,
+  );
+
   const topSurface = await page.evaluate(() => {
     const element = document.elementFromPoint(
       window.innerWidth / 2,

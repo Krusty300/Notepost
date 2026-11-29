@@ -37,6 +37,7 @@ import { NoteDetailActionsMenu } from "@/components/note-detail-actions-menu";
 import { useNoteDetailPanelClose } from "@/components/note-detail-panel";
 import { NoteImageThumb } from "@/components/note-image-thumb";
 import { type NotePropertiesPatch } from "@/components/note-properties-panel";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { type TaskPropertyField } from "@/components/task-form-popover";
 import { TaskPropertyBadges } from "@/components/task-property-badges";
 import { Badge } from "@/components/ui/badge";
@@ -63,6 +64,12 @@ import {
   dispatchOpenDraft,
 } from "@/lib/note-events";
 import {
+  buildNoteArchive,
+  imageDataUrl,
+  markdownToPlainText,
+  noteToHtml,
+} from "@/lib/note-export";
+import {
   markdownFileName,
   noteToMarkdown,
 } from "@/lib/notes-files";
@@ -72,6 +79,7 @@ import {
   formatExactDate,
   formatRelativeDate,
   type Note,
+  type NoteRevision,
   type Notebook,
 } from "@/lib/notes-shared";
 import {
@@ -89,6 +97,7 @@ import {
   extractImageIds,
   getImageAlt,
   imageUrl,
+  replaceImageUrls,
   stripImageReferences,
 } from "@/lib/images-shared";
 import type { WikiLinkMap } from "@/lib/wiki-links";
@@ -126,7 +135,7 @@ const REFERENCE_REASON_LABELS: Record<NoteDetailReference["reason"], string> = {
 type TextMatch = { node: Text; start: number };
 
 function downloadFile(
-  contents: string,
+  contents: BlobPart,
   filename: string,
   mimeType = "text/markdown;charset=utf-8",
 ) {
@@ -138,6 +147,42 @@ function downloadFile(
   anchor.click();
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function notePreviewElement() {
+  if (typeof document === "undefined") return null;
+  return document.querySelector<HTMLElement>(
+    "[data-note-detail-article] .markdown-preview",
+  );
+}
+
+function htmlFileName(title: string) {
+  return `${markdownFileName(title, new Set()).replace(/\.md$/, "")}.html`;
+}
+
+function writeNoteDraft(note: {
+  id: string;
+  title: string;
+  content: string;
+  tags: string[];
+  notebookId: string | null;
+  updatedAt: string;
+}) {
+  localStorage.setItem(
+    NOTES_DRAFT_KEY,
+    JSON.stringify({
+      title: note.title,
+      content: note.content,
+      tags: visibleTags(note.tags).join(", "),
+      propertyTags: writePropertyTags(
+        note.tags.filter(isReservedPropertyTag),
+        {},
+      ),
+      notebookId: note.notebookId,
+      editingId: note.id,
+      updatedAt: note.updatedAt,
+    }),
+  );
 }
 
 /** Force a document navigation so full-page reading links bypass the panel interceptor. */
@@ -219,6 +264,7 @@ export function NoteDetailView({
   const [busy, setBusy] = useState(false);
   const [propertiesBusy, setPropertiesBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedText, setCopiedText] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [removingImageId, setRemovingImageId] = useState<string | null>(null);
   const [lightboxImageId, setLightboxImageId] = useState<string | null>(null);
@@ -739,27 +785,7 @@ export function NoteDetailView({
     [busy, propertiesBusy, toggleChecklist],
   );
 
-  function editNote() {
-    try {
-      localStorage.setItem(
-        NOTES_DRAFT_KEY,
-        JSON.stringify({
-          title: current.title,
-          content: current.content,
-          tags: visibleTags(current.tags).join(", "),
-          propertyTags: writePropertyTags(
-            current.tags.filter(isReservedPropertyTag),
-            {},
-          ),
-          notebookId: current.notebookId,
-          editingId: current.id,
-          updatedAt: current.updatedAt,
-        }),
-      );
-    } catch {
-      // The note still opens in the editor; only the draft handoff is skipped.
-    }
-
+  function openDraft() {
     if (isPanel) {
       closePanel();
       // NotesApp stays mounted behind the panel, so it needs an explicit hint
@@ -769,6 +795,29 @@ export function NoteDetailView({
     }
 
     router.push("/notes");
+  }
+
+  function editNote() {
+    try {
+      writeNoteDraft(current);
+    } catch {
+      // The note still opens in the editor; only the draft handoff is skipped.
+    }
+    openDraft();
+  }
+
+  function restoreRevisionToDraft(revision: NoteRevision) {
+    try {
+      writeNoteDraft({
+        ...current,
+        title: revision.title,
+        content: revision.content,
+        tags: revision.tags,
+      });
+    } catch {
+      // The editor still opens; only the draft handoff is skipped.
+    }
+    openDraft();
   }
 
   async function copyMarkdown() {
@@ -784,6 +833,75 @@ export function NoteDetailView({
   function downloadMarkdown() {
     const used = new Set<string>();
     downloadFile(noteToMarkdown(current), markdownFileName(current.title, used));
+  }
+
+  async function copyPlainText() {
+    const preview = notePreviewElement();
+    const text = preview?.innerText.trim() || markdownToPlainText(current.content);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedText(true);
+      setTimeout(() => setCopiedText(false), 1800);
+    } catch {
+      setError("Could not copy the note to your clipboard.");
+    }
+  }
+
+  async function downloadArchive() {
+    setError(null);
+    try {
+      const archive = await buildNoteArchive(current);
+      downloadFile(
+        archive,
+        `${markdownFileName(current.title, new Set()).replace(/\.md$/, "")}.zip`,
+        "application/zip",
+      );
+    } catch {
+      setError("Could not export the note with its images.");
+    }
+  }
+
+  async function downloadHtml() {
+    setError(null);
+    try {
+      const dataUrls: Record<string, string> = {};
+      const images: { src: string; alt: string }[] = [];
+
+      await Promise.all(
+        extractImageIds(current.content).map(async (id) => {
+          try {
+            const src = await imageDataUrl(id);
+            dataUrls[id] = src;
+            images.push({ src, alt: getImageAlt(current.content, id) });
+          } catch {
+            // Keep the note export usable if one attachment is unavailable.
+          }
+        }),
+      );
+
+      const bodyHtml = replaceImageUrls(
+        notePreviewElement()?.innerHTML ?? "",
+        (id) => dataUrls[id],
+      );
+      downloadFile(
+        noteToHtml(current, bodyHtml, images),
+        htmlFileName(current.title),
+        "text/html;charset=utf-8",
+      );
+    } catch {
+      setError("Could not export the note as HTML.");
+    }
+  }
+
+  function printNote() {
+    document.body.classList.add("note-printing");
+    const cleanup = () => {
+      document.body.classList.remove("note-printing");
+      window.removeEventListener("afterprint", cleanup);
+    };
+    window.addEventListener("afterprint", cleanup);
+    window.print();
+    setTimeout(cleanup, 1000);
   }
 
   async function deleteNote() {
@@ -1224,6 +1342,7 @@ export function NoteDetailView({
       shareActive={shareActive}
       shareExpiresAt={shareExpiresAt}
       copied={copied}
+      copiedText={copiedText}
       busy={busy}
       propertiesBusy={propertiesBusy}
       propertiesField={propertiesField}
@@ -1233,8 +1352,13 @@ export function NoteDetailView({
       onTogglePin={() => void togglePin()}
       onEdit={editNote}
       onCopy={() => void copyMarkdown()}
+      onCopyText={() => void copyPlainText()}
       onDownload={downloadMarkdown}
+      onDownloadArchive={() => void downloadArchive()}
+      onDownloadHtml={() => void downloadHtml()}
+      onPrint={printNote}
       onDelete={() => void deleteNote()}
+      onRestoreDraft={restoreRevisionToDraft}
       onOpenProperties={openProperties}
       onOpenContents={openToc}
       onOpenFind={openFind}
@@ -1589,7 +1713,8 @@ export function NoteDetailView({
       </div>
 
       {isReader && (
-        <div className="fixed right-4 top-4 z-50">
+        <div className="fixed right-4 top-4 z-50 flex items-center gap-2">
+          <ThemeToggle />
           <Button
             type="button"
             variant="secondary"
@@ -1623,7 +1748,10 @@ export function NoteDetailView({
               </Link>
             </Button>
 
-            {actionsMenu}
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <ThemeToggle />
+              {actionsMenu}
+            </div>
           </header>
         )}
 

@@ -348,6 +348,12 @@ test("image tiles open a full-size viewer with keyboard navigation", async ({
   await expect(viewer.getByRole("img", { name: "first" })).toBeVisible();
   await expect(viewer).toContainText("1 / 2");
 
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    viewer.getByRole("button", { name: "Download image" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/^first\.(png|jpe?g|webp|gif|avif)$/);
+
   await viewer.getByRole("button", { name: "Next image" }).click();
   await expect(viewer).toHaveAttribute("aria-label", "Image viewer: second");
   await expect(viewer).toContainText("2 / 2");

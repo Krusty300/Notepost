@@ -537,6 +537,89 @@ html::-webkit-scrollbar-corner,
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
 
+  .markdown-preview .note-code-block {
+    margin-block: 0.75rem;
+  }
+
+  .markdown-preview .note-code-block-pre {
+    margin: 0;
+    border-radius: 0;
+    background: transparent;
+    padding: 0.75rem;
+    font-size: 0.8rem;
+    white-space: pre;
+  }
+
+  .markdown-preview .note-code-block-pre code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  .markdown-preview .note-callout {
+    border-left-width: 3px;
+    border-radius: 0.75rem;
+    padding: 0.75rem 0.9rem;
+    background: color-mix(in oklch, var(--muted) 70%, transparent);
+  }
+
+  .markdown-preview .note-callout-title {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0 0 0.35rem;
+    color: var(--foreground);
+    font-size: 0.78rem;
+    font-weight: 700;
+  }
+
+  .markdown-preview .note-callout-body > * + * {
+    margin-top: 0.5rem;
+  }
+
+  .markdown-preview .note-callout-body > p:first-child {
+    margin-top: 0;
+  }
+
+  .markdown-preview .note-callout-note {
+    border-left-color: var(--surface-accent);
+  }
+
+  .markdown-preview .note-callout-tip {
+    border-left-color: var(--success, #16a34a);
+    background: color-mix(in oklch, var(--success, #16a34a) 9%, var(--card));
+  }
+
+  .markdown-preview .note-callout-warning {
+    border-left-color: var(--warning, #d97706);
+    background: color-mix(in oklch, var(--warning, #d97706) 10%, var(--card));
+  }
+
+  .markdown-preview .note-callout-warning .note-callout-title {
+    color: var(--warning, #b45309);
+  }
+
+  .markdown-preview .note-collapsible {
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    background: color-mix(in oklch, var(--muted) 40%, transparent);
+    padding: 0.6rem 0.8rem;
+  }
+
+  .markdown-preview .note-collapsible > summary {
+    cursor: pointer;
+    color: var(--muted-foreground);
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+
+  .markdown-preview .note-collapsible > summary::marker {
+    color: var(--surface-accent);
+  }
+
+  .markdown-preview .note-collapsible[open] > summary {
+    margin-bottom: 0.5rem;
+    color: var(--foreground);
+  }
+
   .markdown-preview table {
     width: 100%;
     border-collapse: collapse;
@@ -583,6 +666,11 @@ html::-webkit-scrollbar-corner,
   .note-editor ::placeholder {
     font-family: inherit;
   }
+
+  .note-editor .markdown-preview .note-code-block-pre,
+  .note-editor .markdown-preview .note-code-block-pre code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -606,5 +694,53 @@ html::-webkit-scrollbar-corner,
     min-height: 2.75rem;
     padding-block: 0.5rem;
     font-size: 0.75rem;
+  }
+}
+
+@media print {
+  @page {
+    margin: 16mm;
+  }
+
+  html,
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+
+  body.note-printing * {
+    visibility: hidden !important;
+  }
+
+  body.note-printing [data-note-detail-article],
+  body.note-printing [data-note-detail-article] * {
+    visibility: visible !important;
+  }
+
+  body.note-printing [data-note-detail-article] {
+    position: absolute !important;
+    inset: 0 !important;
+    width: auto !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+    color: #000 !important;
+  }
+
+  body.note-printing .markdown-preview button,
+  body.note-printing .markdown-preview [data-note-heading-link] {
+    display: none !important;
+  }
+
+  body.note-printing .markdown-preview pre {
+    overflow: visible !important;
+    white-space: pre-wrap !important;
+  }
+
+  body.note-printing .markdown-preview img {
+    max-width: 100% !important;
   }
 }
