@@ -35,7 +35,7 @@
   --scrollbar-thumb: oklch(0.65 0.015 250);
   --scrollbar-thumb-hover: oklch(0.48 0.02 250);
 
-  /* Notes brand tokens */
+  /* Notepost brand tokens */
   --surface-accent: #007d66;
   --surface-accent-foreground: oklch(0.985 0.002 250);
   --surface-ink: oklch(0.21 0.018 250);
@@ -43,40 +43,60 @@
   --paper-grid: oklch(0.75 0.01 250 / 0.12);
   --paper-grid-major: oklch(0.55 0.01 250 / 0.16);
   --surface-shadow: oklch(0.2 0.02 250 / 0.08);
+  --canvas-inset: oklch(0.94 0.005 250);
+  --canvas-overlay: oklch(1 0 0);
+  --border-muted: oklch(0.91 0.006 250);
+  --hero-glow: oklch(0.75 0.12 170 / 0.22);
+  --status-success: oklch(0.6 0.13 155);
+  --status-warning: oklch(0.65 0.13 70);
+  --status-danger: oklch(0.58 0.2 27);
+  --status-info: oklch(0.62 0.14 240);
+  --success: var(--status-success);
+  --warning: var(--status-warning);
+  --danger: var(--status-danger);
+  --info: var(--status-info);
 }
 
 .dark {
   color-scheme: dark;
-  --background: oklch(0.115 0.008 250);
-  --foreground: oklch(0.95 0.008 250);
-  --card: oklch(0.165 0.012 250);
-  --card-foreground: oklch(0.95 0.008 250);
-  --popover: oklch(0.165 0.012 250);
-  --popover-foreground: oklch(0.95 0.008 250);
-  --primary: oklch(0.94 0.008 250);
-  --primary-foreground: oklch(0.12 0.01 250);
-  --secondary: oklch(0.215 0.014 250);
-  --secondary-foreground: oklch(0.95 0.008 250);
-  --muted: oklch(0.215 0.014 250);
-  --muted-foreground: oklch(0.75 0.015 250);
-  --accent: oklch(0.215 0.014 250);
-  --accent-foreground: oklch(0.95 0.008 250);
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.12 0.01 250);
-  --border: oklch(0.85 0.02 250 / 12%);
-  --input: oklch(0.85 0.02 250 / 16%);
-  --ring: oklch(0.72 0.04 220);
-  --scrollbar-track: oklch(0.16 0.012 250);
-  --scrollbar-thumb: oklch(0.4 0.015 250);
-  --scrollbar-thumb-hover: oklch(0.55 0.018 250);
+  --background: #050505;
+  --foreground: #f5f5f7;
+  --card: #0b0b0d;
+  --card-foreground: #f5f5f7;
+  --popover: #0b0b0d;
+  --popover-foreground: #f5f5f7;
+  --primary: #f5f5f7;
+  --primary-foreground: #050505;
+  --secondary: #151518;
+  --secondary-foreground: #f5f5f7;
+  --muted: #151518;
+  --muted-foreground: #a1a1aa;
+  --accent: #151518;
+  --accent-foreground: #f5f5f7;
+  --destructive: #f85149;
+  --destructive-foreground: #050505;
+  --border: #26262b;
+  --input: #26262b;
+  --ring: #5eead4;
+  --scrollbar-track: #050505;
+  --scrollbar-thumb: #26262b;
+  --scrollbar-thumb-hover: #3f3f46;
 
-  --surface-accent: oklch(0.78 0.11 195);
-  --surface-accent-foreground: oklch(0.12 0.01 250);
-  --surface-ink: oklch(0.95 0.008 250);
-  --canvas: oklch(0.13 0.01 250);
-  --paper-grid: oklch(1 0 0 / 0.06);
-  --paper-grid-major: oklch(1 0 0 / 0.1);
-  --surface-shadow: oklch(0 0 0 / 0.45);
+  --surface-accent: #5eead4;
+  --surface-accent-foreground: #050505;
+  --surface-ink: #f5f5f7;
+  --canvas: #050505;
+  --canvas-inset: #000000;
+  --canvas-overlay: #0b0b0d;
+  --border-muted: #1b1b1f;
+  --hero-glow: rgb(94 234 212 / 0.12);
+  --paper-grid: rgb(255 255 255 / 0.05);
+  --paper-grid-major: rgb(255 255 255 / 0.09);
+  --surface-shadow: rgb(0 0 0 / 0.85);
+  --status-success: #3fb950;
+  --status-warning: #d29922;
+  --status-danger: #f85149;
+  --status-info: #58a6ff;
 }
 
 /* Accent choices. The default teal tokens live in :root and .dark above. */
@@ -143,6 +163,14 @@ html[data-contrast="high"] {
   --paper-grid: oklch(0.75 0 0 / 0.7);
   --paper-grid-major: oklch(0.55 0 0 / 0.85);
   --surface-shadow: oklch(0 0 0 / 0.25);
+  --canvas-inset: oklch(1 0 0);
+  --canvas-overlay: oklch(1 0 0);
+  --border-muted: oklch(0 0 0);
+  --hero-glow: transparent;
+  --status-success: oklch(0 0 0);
+  --status-warning: oklch(0 0 0);
+  --status-danger: oklch(0 0 0);
+  --status-info: oklch(0 0 0);
 }
 
 html.dark[data-contrast="high"] {
@@ -174,6 +202,14 @@ html.dark[data-contrast="high"] {
   --paper-grid: oklch(1 0 0 / 0.18);
   --paper-grid-major: oklch(1 0 0 / 0.32);
   --surface-shadow: oklch(0 0 0 / 0.8);
+  --canvas-inset: oklch(0 0 0);
+  --canvas-overlay: oklch(0 0 0);
+  --border-muted: oklch(1 0 0);
+  --hero-glow: transparent;
+  --status-success: oklch(1 0 0);
+  --status-warning: oklch(1 0 0);
+  --status-danger: oklch(1 0 0);
+  --status-info: oklch(1 0 0);
 }
 
 @theme inline {
@@ -202,6 +238,14 @@ html.dark[data-contrast="high"] {
   --color-surface-accent-foreground: var(--surface-accent-foreground);
   --color-surface-ink: var(--surface-ink);
   --color-canvas: var(--canvas);
+  --color-canvas-inset: var(--canvas-inset);
+  --color-canvas-overlay: var(--canvas-overlay);
+  --color-border-muted: var(--border-muted);
+  --color-hero-glow: var(--hero-glow);
+  --color-success: var(--status-success);
+  --color-warning: var(--status-warning);
+  --color-danger: var(--status-danger);
+  --color-info: var(--status-info);
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -334,51 +378,6 @@ html::-webkit-scrollbar-corner,
   }
 }
 
-@keyframes note-buddy-bob {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-
-  50% {
-    transform: translateY(-3px);
-  }
-}
-
-@keyframes note-buddy-eye-blink {
-  0%,
-  91%,
-  100% {
-    transform: scaleY(1);
-  }
-
-  95% {
-    transform: scaleY(0.1);
-  }
-}
-
-@keyframes note-buddy-pencil-scribble {
-  0%,
-  100% {
-    transform: rotate(-4deg) translateY(0);
-  }
-
-  50% {
-    transform: rotate(3deg) translateY(-1px);
-  }
-}
-
-@keyframes note-buddy-line-pulse {
-  0%,
-  100% {
-    opacity: 0.35;
-  }
-
-  50% {
-    opacity: 0.8;
-  }
-}
-
 @layer utilities {
   .note-toast-enter {
     animation: note-toast-in 180ms ease-out both;
@@ -396,36 +395,9 @@ html::-webkit-scrollbar-corner,
     animation: note-detail-panel-backdrop-in 180ms ease-out both;
   }
 
-  .note-buddy {
-    animation: note-buddy-bob 2.8s ease-in-out infinite;
-  }
-
-  .note-buddy-eye {
-    transform-box: fill-box;
-    transform-origin: center;
-    animation: note-buddy-eye-blink 4.5s ease-in-out infinite;
-  }
-
-  .note-buddy-pencil {
-    transform-box: fill-box;
-    transform-origin: 80% 90%;
-    animation: note-buddy-pencil-scribble 1.9s ease-in-out infinite;
-  }
-
-  .note-buddy-line {
-    animation: note-buddy-line-pulse 1.9s ease-in-out infinite;
-  }
-
-  .note-buddy-line--delayed {
-    animation-delay: 220ms;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .note-buddy,
-  .note-buddy-eye,
-  .note-buddy-pencil,
-  .note-buddy-line,
   .note-panel-enter,
   .note-panel-backdrop-enter {
     animation: none !important;

@@ -39,6 +39,19 @@ test.describe("public pages", () => {
       await page.goto(route);
       await expectNoViolations(page, route);
     });
+
+    test(`${route} uses the deep near-black dark canvas`, async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem("theme", "dark"));
+      await page.goto(route);
+      await expect(page.locator("html")).toHaveClass(/dark/);
+
+      const bodyBackground = await page.evaluate(
+        () => getComputedStyle(document.body).backgroundColor,
+      );
+      expect(bodyBackground).toBe("rgb(5, 5, 5)");
+
+      await expectNoViolations(page, `${route} dark`);
+    });
   }
 });
 
@@ -72,6 +85,8 @@ test.describe("authenticated pages", () => {
   });
 
   test("the command palette has no WCAG A/AA violations", async ({ page }) => {
+    await createNote(page.request, `Palette a11y ${Date.now()}`, "Body");
+
     await page.goto("/notes");
     await waitForNotesGrid(page);
     await openNotesMenu(page);

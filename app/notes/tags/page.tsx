@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
-import { TagsApp } from "./tags-app";
-import { getTags } from "@/lib/tag-directory";
 import { getCurrentUser } from "@/lib/session";
 
 export const metadata: Metadata = {
@@ -14,17 +12,10 @@ export const metadata: Metadata = {
   },
 };
 
+/** Legacy bookmark: tag upkeep now lives in the shared workspace drawer. */
 export default async function TagsPage() {
   const user = await getCurrentUser();
+  if (!user) redirect("/login");
 
-  if (!user) {
-    redirect("/login");
-  }
-
-  return (
-    <TagsApp
-      user={{ id: user.id, email: user.email }}
-      initialTags={await getTags(user.id)}
-    />
-  );
+  redirect("/notes?organize=tags");
 }

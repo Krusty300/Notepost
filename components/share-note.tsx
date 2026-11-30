@@ -239,7 +239,7 @@ export function ShareNote({
             aria-modal="true"
             data-share-panel=""
             data-focus-trap=""
-            className="note-preview-enter fixed z-[80] overflow-y-auto overscroll-contain rounded-2xl border border-border bg-popover/95 p-4 text-popover-foreground shadow-xl backdrop-blur-sm"
+            className="note-preview-enter fixed z-[90] overflow-y-auto overscroll-contain rounded-2xl border border-border bg-popover/95 p-4 text-popover-foreground shadow-xl backdrop-blur-sm"
             style={{
               ...style,
               position: "fixed",

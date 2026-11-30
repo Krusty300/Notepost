@@ -163,7 +163,13 @@ export function TagsApp({ user, initialTags }: TagsAppProps) {
             Reserved note properties stay hidden here.
           </p>
         </div>
-        <Button type="button" onClick={openCreate} className="min-h-11">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={openCreate}
+          className="min-h-11 shrink-0 md:min-h-0"
+        >
           <PlusIcon aria-hidden />
           New tag
         </Button>

@@ -28,6 +28,8 @@ import {
   STATUS_OPTIONS,
 } from "@/components/task-form-popover";
 import {
+  advanceRecurrence,
+  formatTemporalLabel,
   isNoteComplete,
   localDateString,
   localDateTimeValue,
@@ -41,6 +43,7 @@ import {
   type SnoozeDuration,
   type TaskStatus,
 } from "@/lib/note-properties";
+import { snoozePropertyPatch } from "@/lib/reminder-scheduling";
 import type { Note, Notebook } from "@/lib/notes-shared";
 import { cn } from "@/lib/utils";
 
@@ -410,7 +413,10 @@ export function NoteCardActions({
               choose(() =>
                 onPatchProperty(
                   note,
-                  { snooze: option.value as SnoozeDuration },
+                  snoozePropertyPatch(
+                    note.tags,
+                    option.value as SnoozeDuration,
+                  ),
                   `Snoozed for ${snoozeLabel(option.value as SnoozeDuration)}.`,
                 ),
               )
@@ -484,20 +490,31 @@ export function NoteCardActions({
               icon={<CheckIcon className="size-3.5" />}
               {...state("complete")}
               onSelect={() =>
-                choose(() =>
-                  onPatchProperty(
-                    note,
-                    isNoteComplete(properties)
-                      ? { status: "todo", completedAt: null }
-                      : {
-                          status: "done",
-                          completedAt: properties.completedAt ?? localDateTimeValue(),
-                        },
-                    isNoteComplete(properties)
-                      ? "Task reopened."
-                      : "Task marked complete.",
-                  ),
-                )
+                choose(() => {
+                  if (isNoteComplete(properties)) {
+                    onPatchProperty(
+                      note,
+                      { status: "todo", completedAt: null },
+                      "Task reopened.",
+                    );
+                    return;
+                  }
+
+                  const patch: NotePropertyPatch = {
+                    status: "done",
+                    completedAt: localDateTimeValue(),
+                  };
+                  let message = "Task marked complete.";
+                  const next = properties.recurrence
+                    ? advanceRecurrence(properties)
+                    : null;
+                  if (next) {
+                    patch.remindAt = next;
+                    patch.snooze = null;
+                    message = `Done for now · next ${formatTemporalLabel(next)}`;
+                  }
+                  onPatchProperty(note, patch, message);
+                })
               }
             />
             <MenuItem

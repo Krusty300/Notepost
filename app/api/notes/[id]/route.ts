@@ -7,6 +7,7 @@ import {
 import { getCurrentUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createRevision, hasMeaningfulUpdate } from "@/lib/revisions";
+import { recordTaskCompletion } from "@/lib/task-stats";
 import { noteUpdateSchema } from "@/lib/validations";
 
 type RouteContext = {
@@ -88,6 +89,13 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       if (hasMeaningfulUpdate(existing, data)) {
         await createRevision(tx, existing);
       }
+
+      await recordTaskCompletion(tx, {
+        userId: user.id,
+        noteId: id,
+        tagsBefore: existing.tags,
+        tagsAfter: Array.isArray(data.tags) ? data.tags : existing.tags,
+      });
 
       return updated;
     });

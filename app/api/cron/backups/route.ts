@@ -1,39 +1,16 @@
-import { timingSafeEqual } from "node:crypto";
-
 import { NextResponse } from "next/server";
 
 import { createBackup } from "@/lib/backups";
-import { serverEnv } from "@/lib/env";
+import { cronGuard, CRON_HEADERS as headers } from "@/lib/cron-auth";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
-const headers = { "Cache-Control": "no-store" };
 const BACKUP_BATCH_SIZE = 10;
 
-function isAuthorized(request: Request) {
-  const secret = serverEnv.CRON_SECRET;
-  const header = request.headers.get("authorization");
-
-  if (!secret || !header?.startsWith("Bearer ")) return false;
-
-  const supplied = Buffer.from(header.slice(7));
-  const expected = Buffer.from(secret);
-
-  return supplied.length === expected.length && timingSafeEqual(supplied, expected);
-}
-
 async function runScheduledBackups(request: Request) {
-  if (!serverEnv.CRON_SECRET) {
-    return NextResponse.json(
-      { error: "Scheduled backups are not configured" },
-      { status: 503, headers },
-    );
-  }
-
-  if (!isAuthorized(request)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers });
-  }
+  const blocked = cronGuard(request, "Scheduled backups");
+  if (blocked) return blocked;
 
   const totalUsers = await prisma.user.count();
   const label = new Date().toISOString().slice(0, 10);

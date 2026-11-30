@@ -1,7 +1,12 @@
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
-import { LoaderCircleIcon } from "lucide-react";
+import {
+  LoaderCircleIcon,
+  PencilIcon,
+  PlusIcon,
+  XIcon,
+} from "lucide-react";
 
 import { ManagementDialog } from "@/components/management/management-dialog";
 import { Button } from "@/components/ui/button";
@@ -21,7 +26,7 @@ type NotebookFormProps = {
   onClose: () => void;
 };
 
-/** Create or rename a notebook; lives on the dedicated notebooks page. */
+/** Create or rename a notebook inside the shared organization drawer. */
 export function NotebookForm({
   open,
   notebook,
@@ -71,17 +76,29 @@ export function NotebookForm({
         <div className="flex flex-wrap justify-end gap-2">
           <Button
             type="button"
+            size="sm"
             variant="outline"
             onClick={onClose}
             disabled={busy}
-            className="min-h-11"
+            className="min-h-11 md:min-h-0"
           >
+            <XIcon aria-hidden />
             Cancel
           </Button>
-          <Button type="submit" disabled={!canSubmit} className="min-h-11">
+          <Button
+            type="submit"
+            size="sm"
+            variant="outline"
+            disabled={!canSubmit}
+            className="min-h-11 md:min-h-0"
+          >
             {busy ? (
               <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
-            ) : null}
+            ) : notebook ? (
+              <PencilIcon aria-hidden />
+            ) : (
+              <PlusIcon aria-hidden />
+            )}
             {busy ? "Saving..." : notebook ? "Rename" : "Create notebook"}
           </Button>
         </div>

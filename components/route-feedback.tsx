@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 
-import { LoadingNoteCharacter } from "@/components/loading-note-character";
 import { cn } from "@/lib/utils";
 
 type RouteFeedbackProps = {
@@ -59,39 +58,21 @@ type RouteLoadingProps = {
   scene?: "general" | "notes";
 };
 
-/** Lightweight skeleton shown while a route segment streams in. */
+/** Lightweight text status shown while a route segment streams in. */
 export function RouteLoading({ label, scene = "general" }: RouteLoadingProps) {
   if (scene === "notes") {
     return (
       <RouteFeedback
-        title="Your notes"
-        description="Loading your notes..."
-        hideCopy
-      >
-        <div
-          role="status"
-          aria-live="polite"
-          data-loading-scene="notes"
-          className="flex justify-center"
-        >
-          <span className="sr-only">Loading your notes...</span>
-          <LoadingNoteCharacter />
-        </div>
-      </RouteFeedback>
+        title="Your Notes"
+        description="Your Notes are loading, just a moment please"
+      />
     );
   }
 
   return (
-    <RouteFeedback title={label} description="Getting everything ready.">
-      <div role="status" aria-live="polite" className="flex items-center gap-3">
-        <span
-          aria-hidden
-          className="size-2 animate-pulse rounded-full bg-surface-accent"
-        />
-        <span className="text-sm text-muted-foreground">
-          Loading {label.toLowerCase()}...
-        </span>
-      </div>
-    </RouteFeedback>
+    <RouteFeedback
+      title={label}
+      description={`Loading ${label.toLowerCase()}, just a moment please`}
+    />
   );
 }

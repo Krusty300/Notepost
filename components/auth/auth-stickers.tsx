@@ -12,9 +12,9 @@ import { cn } from "@/lib/utils";
 const STICKERS = [
   {
     icon: StickyNoteIcon,
-    label: "Notes",
+    label: "Notepost",
     pos: "left-0 top-[40%]",
-    color: "text-amber-500",
+    color: "text-warning",
     rotate: -6,
     delay: 0,
   },
@@ -22,7 +22,7 @@ const STICKERS = [
     icon: PinIcon,
     label: "Pinned",
     pos: "right-0 top-[46%]",
-    color: "text-teal-500",
+    color: "text-surface-accent",
     rotate: 4,
     delay: 0.6,
   },
@@ -30,7 +30,7 @@ const STICKERS = [
     icon: BellIcon,
     label: "Reminders",
     pos: "bottom-[4%] left-1/2 -translate-x-1/2",
-    color: "text-rose-500",
+    color: "text-danger",
     rotate: 3,
     delay: 1.1,
   },
@@ -58,7 +58,7 @@ export function FeatureStickers() {
           <div className="relative flex items-center gap-1.5 rounded-lg border bg-card/85 px-2.5 py-1.5 text-xs font-medium shadow-md backdrop-blur">
             <span
               aria-hidden
-              className="absolute -top-2 left-1/2 h-3 w-8 -translate-x-1/2 -rotate-2 rounded-[2px] bg-amber-200/70 dark:bg-amber-300/25"
+              className="absolute -top-2 left-1/2 h-3 w-8 -translate-x-1/2 -rotate-2 rounded-[2px] bg-warning/40 dark:bg-warning/25"
             />
             <sticker.icon className={cn("size-3.5", sticker.color)} />
             {sticker.label}
@@ -72,19 +72,19 @@ export function FeatureStickers() {
 export function SkyDoodles() {
   return (
     <div aria-hidden className="pointer-events-none absolute inset-0 z-0">
-      <div className="absolute left-2 top-2 size-12 text-amber-400">
+      <div className="absolute left-2 top-2 size-12 text-warning">
         <PencilDoodle className="size-full" />
       </div>
 
-      <div className="absolute right-2 top-3 text-teal-300 dark:text-teal-200/80">
+      <div className="absolute right-2 top-3 text-surface-accent">
         <ClippedNoteDoodle className="size-11" />
         <motion.span
-          className="absolute -left-1 top-1 size-1.5 rounded-full bg-teal-300/80"
+          className="absolute -left-1 top-1 size-1.5 rounded-full bg-surface-accent/80"
           animate={{ opacity: [0.2, 1, 0.2], scale: [0.8, 1.2, 0.8] }}
           transition={{ duration: 2.4, repeat: Infinity, ease: "easeInOut" }}
         />
         <motion.span
-          className="absolute -top-1 left-6 size-1 rounded-full bg-teal-300/70"
+          className="absolute -top-1 left-6 size-1 rounded-full bg-surface-accent/70"
           animate={{ opacity: [0.2, 1, 0.2] }}
           transition={{
             duration: 2,

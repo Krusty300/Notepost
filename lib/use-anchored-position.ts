@@ -43,6 +43,19 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), Math.max(min, max));
 }
 
+function positionsEqual(left: Position | null, right: Position) {
+  if (left === right) return true;
+  if (!left) return false;
+
+  return (
+    left.top === right.top &&
+    left.left === right.left &&
+    left.width === right.width &&
+    left.maxHeight === right.maxHeight &&
+    left.sheet === right.sheet
+  );
+}
+
 /**
  * Viewport-aware positioning for portal panels. Keeps the panel aligned to its
  * trigger, flips above when needed, and leaves room for the visual viewport.
@@ -67,6 +80,10 @@ export function useAnchoredPosition({
 
   useEffect(() => {
     if (!active) return;
+
+    const applyPosition = (next: Position) => {
+      setPosition((current) => (positionsEqual(current, next) ? current : next));
+    };
 
     const updatePosition = () => {
       const anchor = anchorRef.current;
@@ -97,7 +114,7 @@ export function useAnchoredPosition({
           viewportHeight - panelHeight - sideMargin,
         );
 
-        setPosition({
+        applyPosition({
           top: viewport.offsetTop + top,
           left: viewport.offsetLeft + (viewportWidth - measuredWidth) / 2,
           width: measuredWidth,
@@ -156,7 +173,7 @@ export function useAnchoredPosition({
         );
       }
 
-      setPosition({
+      applyPosition({
         top: viewport.offsetTop + top,
         left: viewport.offsetLeft + left,
         width: measuredWidth,

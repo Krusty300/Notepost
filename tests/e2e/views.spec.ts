@@ -51,6 +51,27 @@ async function chooseFormOption(
   );
 }
 
+async function expectPreviewBesideTitle(
+  page: Page,
+  row: Locator,
+  title: string,
+) {
+  const link = row.getByRole("link", { name: title, exact: true });
+  await link.hover();
+  const preview = page.locator("[data-note-preview]");
+  await expect(preview).toBeVisible();
+
+  const linkBox = await link.boundingBox();
+  const previewBox = await preview.boundingBox();
+  expect(linkBox).not.toBeNull();
+  expect(previewBox).not.toBeNull();
+  expect(previewBox!.x).toBeGreaterThanOrEqual(linkBox!.x + linkBox!.width + 4);
+  expect(previewBox!.x).toBeLessThan(linkBox!.x + linkBox!.width + 80);
+
+  await page.mouse.move(0, 0);
+  await expect(preview).toHaveCount(0);
+}
+
 async function chooseView(page: Page, label: string) {
   await page.getByRole("button", { name: "Change view" }).click();
   await page
@@ -397,7 +418,7 @@ test("note properties are editable and reserved tags stay out of ordinary tag UI
     await expect
       .poll(
         async () => (await readNoteTags(page, note.id)).includes(tag),
-        `tag ${tag}`,
+        { message: `tag ${tag}`, timeout: 15_000 },
       )
       .toBe(present);
   }
@@ -528,7 +549,7 @@ test("the detail editor handoff keeps reserved tags out of the tags input", asyn
 
   const menu = await openNoteActions(page);
   await menu.getByRole("button", { name: "Edit" }).click();
-  await expect(page).toHaveURL(/\/notes$/);
+  await expect(page).toHaveURL(/\/notes\/[^/]+\/edit$/);
   const editor = page.getByRole("dialog", { name: "Note editor" });
   await expect(editor).toBeVisible();
   await expect(editor.getByLabel("Tags")).toHaveValue("visible-tag");
@@ -587,7 +608,7 @@ test("task form opens as a popover in note detail and the editor", async ({
 
   const menu = await openNoteActions(page);
   await menu.getByRole("button", { name: "Edit" }).click();
-  await expect(page).toHaveURL(/\/notes$/);
+  await expect(page).toHaveURL(/\/notes\/[^/]+\/edit$/);
   const editor = page.getByRole("dialog", { name: "Note editor" });
   const editorPanel = editor.locator("[data-note-properties]");
   const editorTrigger = editorPanel.locator("[data-task-form-toggle]");
@@ -722,14 +743,16 @@ test("reminders are a standalone kind with their own form and view", async ({
   await expect(form).toHaveCount(0);
 
   await editor.getByLabel("Title").fill(title);
-  await editor.getByRole("button", { name: "Add note" }).click();
+  await editor
+    .getByRole("button", { name: /^(Add note|Save changes)$/ })
+    .click();
   await expect(editor).toHaveCount(0);
 
   let reminderId = "";
   await expect
     .poll(async () => {
       const response = await page.request.get("/api/notes", {
-        params: { q: title },
+        params: { q: title, limit: "50" },
       });
       const data = (await response.json()) as {
         notes: Array<{ id: string; title: string }>;
@@ -757,12 +780,8 @@ test("reminders are a standalone kind with their own form and view", async ({
   await expect(view).toContainText("At 2026-12-04 · 10:45");
   await expect(view).toContainText("Repeats Weekly");
 
-  await chooseFormOption(
-    page,
-    view.locator("[data-reminder-row]"),
-    `Snooze for ${title}`,
-    "1 day",
-  );
+  const reminderRow = view.locator("[data-reminder-row]").filter({ hasText: title });
+  await chooseFormOption(page, reminderRow, `Snooze for ${title}`, "1 day");
   await expect
     .poll(async () => (await readNoteTags(page, reminderId)).includes("snooze/1d"))
     .toBe(true);
@@ -860,6 +879,69 @@ test("reminder agenda groups urgency and advances recurrence", async ({
     .toBe(true);
 });
 
+test("title previews sit beside rows in tasks and reminders views", async ({
+  page,
+}) => {
+  const stamp = String(Date.now());
+  const task = await createNote(page.request, `Preview task ${stamp}`, "Body", [
+    "type/task",
+    "status/todo",
+    "due/2026-12-05",
+  ]);
+  const reminder = await createNote(
+    page.request,
+    `Preview reminder ${stamp}`,
+    "Body",
+    ["type/reminder", "remind/2026-12-05T09:00"],
+  );
+
+  await startAt(page, "/notes");
+  await page.getByRole("textbox", { name: "Search notes" }).fill(stamp);
+
+  await chooseView(page, "Tasks");
+  const taskRow = page
+    .locator("[data-task-row]")
+    .filter({ hasText: task.title });
+  await expect(taskRow).toBeVisible();
+  await expectPreviewBesideTitle(page, taskRow, task.title);
+
+  await chooseView(page, "Reminders");
+  const reminderRow = page
+    .locator("[data-reminder-row]")
+    .filter({ hasText: reminder.title });
+  await expect(reminderRow).toBeVisible();
+  await expectPreviewBesideTitle(page, reminderRow, reminder.title);
+});
+
+test("board status combobox exposes one clear option", async ({ page }) => {
+  const stamp = String(Date.now());
+  const todo = await createNote(
+    page.request,
+    `Board status options ${stamp}`,
+    "Body",
+    ["type/task", "status/todo"],
+  );
+
+  await startAt(page, "/notes");
+  await page.getByRole("textbox", { name: "Search notes" }).fill(stamp);
+  await chooseView(page, "Board");
+
+  const card = page
+    .locator('[data-board-column="todo"] [data-board-card]')
+    .filter({ hasText: todo.title });
+  const status = card.getByRole("combobox", { name: `Status for ${todo.title}` });
+  await status.click();
+
+  const panel = page.locator("[data-combobox-panel]");
+  await expect(panel).toBeVisible();
+  await expect(
+    panel.getByRole("option", { name: "No status", exact: true }),
+  ).toHaveCount(1);
+  await expect(
+    panel.getByRole("option", { name: "To do", exact: true }),
+  ).toHaveCount(1);
+});
+
 test("board view moves tasks between status columns from the keyboard", async ({
   page,
 }) => {
@@ -894,9 +976,14 @@ test("board view moves tasks between status columns from the keyboard", async ({
     .filter({ hasText: todo.title });
   await expect(todoCard).toBeVisible();
 
-  const status = todoCard.getByRole("combobox", {
-    name: `Status for ${todo.title}`,
-  });
+  await todoCard
+    .getByRole("button", { name: `Edit task properties for ${todo.title}` })
+    .click();
+  const status = page
+    .getByRole("dialog", { name: "Task form" })
+    .getByRole("combobox", {
+      name: `Status for ${todo.title}`,
+    });
   await status.focus();
   await page.keyboard.press("ArrowDown");
   await expect(page.locator("[data-combobox-panel]")).toBeVisible();
@@ -1069,8 +1156,17 @@ test("calendar view navigates months and lists notes due on a day", async ({
     tomorrowTitle,
   );
 
+  // ArrowRight may already cross into the next month when today is the last
+  // day, so derive the expectation from what the calendar currently shows.
+  const visibleMonth = (await heading.textContent())?.trim() ?? "";
+  const [monthName, yearText] = visibleMonth.split(" ");
+  const visibleDate = new Date(`${monthName} 1, ${yearText}`);
   await calendar.getByRole("button", { name: "Next month" }).click();
-  const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  const nextMonth = new Date(
+    visibleDate.getFullYear(),
+    visibleDate.getMonth() + 1,
+    1,
+  );
   await expect(heading).toContainText(
     nextMonth.toLocaleString("en-US", { month: "long", year: "numeric" }),
   );
@@ -1212,14 +1308,16 @@ test("command palette creates notes with a preselected kind", async ({
     const editor = page.getByRole("dialog", { name: "Note editor" });
     await expect(editor).toBeVisible();
     await editor.getByLabel("Title").fill(title);
-    await editor.getByRole("button", { name: "Add note" }).click();
+    await editor
+      .getByRole("button", { name: /^(Add note|Save changes)$/ })
+      .click();
     await expect(editor).toHaveCount(0);
 
     let id = "";
     await expect
       .poll(async () => {
         const response = await page.request.get("/api/notes", {
-          params: { q: title },
+          params: { q: title, limit: "50" },
         });
         const data = (await response.json()) as {
           notes: Array<{ id: string; title: string }>;
@@ -1403,21 +1501,19 @@ test("tasks view filters, groups, and updates task properties", async ({
     "In progress",
   );
   await expectTaskTag(toDo.id, "status/doing");
+  const movedRow = view.locator("[data-task-row]").filter({ hasText: toDo.title });
   await expect(
-    view.getByRole("group", { name: "In progress" }).getByRole("link", {
-      name: toDo.title,
-    }),
+    movedRow.getByRole("link", { name: toDo.title }),
   ).toBeVisible();
-
   await chooseComboboxOption(
     page,
-    toDoRow.getByRole("combobox", { name: `Priority for ${toDo.title}` }),
+    movedRow.getByRole("combobox", { name: `Priority for ${toDo.title}` }),
     "Medium",
   );
   await expectTaskTag(toDo.id, "priority/medium");
   await chooseCalendarDate(
     page,
-    toDoRow.getByLabel(`Due date for ${toDo.title}`),
+    movedRow.getByLabel(`Due date for ${toDo.title}`),
     "2026-12-06",
   );
   await expectTaskTag(toDo.id, "due/2026-12-06");

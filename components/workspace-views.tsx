@@ -79,6 +79,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import {
+  NotePropertyInspector,
   PRIORITY_OPTIONS,
   STATUS_OPTIONS,
 } from "@/components/task-form-popover";
@@ -132,6 +133,7 @@ type BoardCardProps = LayoutProps & {
   canMoveNext: boolean;
   onToggleSelected: (id: string) => void;
   onPatchStatus: (note: Note, column: BoardColumnId | "") => void;
+  onUpdateProperty: PropertyUpdate;
   onMove: (note: Note, direction: -1 | 1) => void;
   onDragStart: (event: DragEvent<HTMLLIElement>, note: Note) => void;
   onDragEnd: () => void;
@@ -153,6 +155,7 @@ function BoardCard({
   canMoveNext,
   onToggleSelected,
   onPatchStatus,
+  onUpdateProperty,
   onMove,
   onDragStart,
   onDragEnd,
@@ -295,6 +298,17 @@ function BoardCard({
         clearLabel="No status"
         className={cn(COMPACT_CONTROL, "mt-3 w-full")}
       />
+
+      <div className="mt-3">
+        <NotePropertyInspector
+          noteId={note.id}
+          title={title}
+          tags={note.tags}
+          kind={readNoteProperties(note.tags).kind === "reminder" ? "reminder" : "task"}
+          onPatchProperty={(patch) => onUpdateProperty(note, patch)}
+          variant="portal"
+        />
+      </div>
 
       <div
         data-board-card-footer=""
@@ -528,6 +542,7 @@ export function BoardView({
                       canMoveNext={columnIndex < columns.length - 1}
                       onToggleSelected={onToggleSelected}
                       onPatchStatus={patchStatus}
+                      onUpdateProperty={onUpdateProperty}
                       onMove={move}
                       onDragStart={handleDragStart}
                       onDragEnd={() => {
@@ -762,8 +777,6 @@ export function TableView({
           {notes.map((note) => {
             const title = note.title || "Untitled note";
             const properties = readNoteProperties(note.tags);
-            const dueValue = properties.due?.value ?? "";
-            const dueDate = dueValue.split("T")[0] ?? "";
             return (
               <tr
                 key={note.id}
@@ -824,7 +837,7 @@ export function TableView({
                   <DateField
                     label={`Due date for ${title}`}
                     aria-label={`Due date for ${title}`}
-                    value={dueDate}
+                    value={properties.due?.value.slice(0, 10) ?? ""}
                     onChange={(value) => patchDue(note, value)}
                     className={cn(COMPACT_CONTROL, "w-36")}
                   />
@@ -855,9 +868,7 @@ export function TableView({
                     noteId={note.id}
                     open={actionsOpenId === note.id}
                     menuId={actionsMenuId}
-                    onToggle={(anchor) =>
-                      onShowActions?.(note, anchor, true)
-                    }
+                    onToggle={(anchor) => onShowActions?.(note, anchor, true)}
                   />
                 </td>
               </tr>

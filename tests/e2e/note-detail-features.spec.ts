@@ -6,6 +6,7 @@ import {
   chooseComboboxOption,
   createNote,
   createNotebook,
+  openNoteActions,
   openNoteProperties,
   waitForNotesGrid,
   type CreatedNote,
@@ -169,6 +170,35 @@ test("badges open their property field and quick actions export a calendar event
   const ics = path ? await readFile(path, "utf8") : "";
   expect(ics).toContain(`SUMMARY:${title}`);
   expect(ics).toContain("DTSTART;VALUE=DATE:20261203");
+});
+
+test("snooze presets live in the task form, not inline detail actions", async ({
+  page,
+}) => {
+  const stamp = String(Date.now());
+  const note = await createNote(page.request, `Snooze placement ${stamp}`, "Body", [
+    "type/task",
+    "status/todo",
+  ]);
+  const panel = await openPanel(page, note.title);
+
+  await expect(panel.locator("[data-note-quick-snooze]")).toBeVisible();
+  await expect(page.locator("[data-note-snooze-presets]")).toHaveCount(0);
+
+  const menu = await openNoteActions(page);
+  await menu.getByRole("button", { name: /^Properties\b/ }).click();
+  const dialog = page.locator("[data-note-properties-dialog]");
+  await expect(dialog).toBeVisible();
+  const properties = dialog.locator("[data-note-properties]");
+  await properties.getByRole("button", { name: "Open task form" }).click();
+  await chooseComboboxOption(
+    page,
+    properties.getByRole("combobox", { name: "Snooze" }),
+    "15 minutes",
+  );
+  await expect
+    .poll(async () => (await readNote(page, note.id)).tags.includes("snooze/15m"))
+    .toBe(true);
 });
 
 test("checklist toggles support undo and reject stale writes", async ({ page }) => {

@@ -4,6 +4,7 @@ import * as React from "react";
 
 import { CalendarPopover } from "@/components/ui/calendar-popover";
 import { Field } from "@/components/ui/field";
+import { parseNaturalTemporal } from "@/lib/date-phrases";
 import type { AnchorAlign } from "@/lib/use-anchored-position";
 import { cn } from "@/lib/utils";
 
@@ -91,6 +92,21 @@ function DateTimeField({
   const { date, time } = parseDateTimeValue(value);
   const resolvedDateLabel = dateLabel ?? `${label} date`;
   const resolvedTimeLabel = timeLabel ?? `${label} time`;
+  const [phrase, setPhrase] = React.useState("");
+  const [phraseError, setPhraseError] = React.useState<string | null>(null);
+
+  function applyPhrase() {
+    const trimmed = phrase.trim();
+    if (!trimmed) return;
+    const parsed = parseNaturalTemporal(trimmed);
+    if (!parsed) {
+      setPhraseError(`Could not understand “${trimmed}”`);
+      return;
+    }
+    setPhraseError(null);
+    setPhrase(parsed.label);
+    onChange(parsed.value);
+  }
 
   return (
     <div className={cn("grid gap-3", className)}>
@@ -101,9 +117,11 @@ function DateTimeField({
           label={resolvedDateLabel}
           value={date}
           disabled={disabled || dateProps?.disabled}
-          onChange={(nextDate) =>
-            onChange(serializeDateTimeValue(nextDate, time))
-          }
+          onChange={(nextDate) => {
+            setPhrase("");
+            setPhraseError(null);
+            onChange(serializeDateTimeValue(nextDate, time));
+          }}
         />
       </Field>
       <Field label={resolvedTimeLabel} htmlFor={`${baseId}-time`}>
@@ -113,11 +131,53 @@ function DateTimeField({
           label={resolvedTimeLabel}
           value={time}
           disabled={disabled || !date || timeProps?.disabled}
-          onChange={(nextTime) =>
-            date ? onChange(serializeDateTimeValue(date, nextTime)) : undefined
-          }
+          onChange={(nextTime) => {
+            setPhrase("");
+            setPhraseError(null);
+            if (date) onChange(serializeDateTimeValue(date, nextTime));
+          }}
         />
       </Field>
+      <Field
+        label={`${label} phrase`}
+        htmlFor={`${baseId}-phrase`}
+        description="Try “tomorrow 3pm”, “next Friday”, or “in 20 minutes”."
+      >
+        <input
+          id={`${baseId}-phrase`}
+          data-date-phrase=""
+          className="h-11 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-surface-accent focus-visible:ring-2 focus-visible:ring-surface-accent/30 disabled:cursor-not-allowed disabled:opacity-60"
+          value={phrase}
+          disabled={disabled}
+          placeholder="Type a date phrase"
+          aria-invalid={phraseError ? true : undefined}
+          aria-describedby={
+            [
+              phraseError ? `${baseId}-phrase-error` : null,
+              `${baseId}-phrase-description`,
+            ]
+              .filter(Boolean)
+              .join(" ") || undefined
+          }
+          onChange={(event) => {
+            setPhrase(event.target.value);
+            setPhraseError(null);
+          }}
+          onBlur={applyPhrase}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              applyPhrase();
+              event.currentTarget.blur();
+            }
+          }}
+        />
+      </Field>
+      {phraseError && (
+        <p id={`${baseId}-phrase-error`} role="alert" className="text-xs text-destructive">
+          {phraseError}
+        </p>
+      )}
     </div>
   );
 }

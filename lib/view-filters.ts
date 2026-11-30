@@ -4,7 +4,7 @@ import {
   TASK_STATUSES,
   effectiveRemindAt,
   isCompletedTask,
-  isNoteComplete,
+  isScheduleComplete,
   isReminderOverdue,
   localDateString,
   readNoteProperties,
@@ -323,7 +323,7 @@ export function groupReminderAgenda(
   for (const note of notes) {
     const properties = readNoteProperties(note.tags);
 
-    if (isNoteComplete(properties)) {
+    if (isScheduleComplete(properties, now)) {
       add("done", "Done", 5, note);
       continue;
     }

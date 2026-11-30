@@ -90,9 +90,9 @@ test("editor task controls fit a 320px phone with large touch targets", async ({
   await chooseComboboxOption(page, kind, "Task", { exact: false });
 
   const trigger = panel.getByRole("button", { name: "Open task form" });
-  const collapse = editor.getByRole("button", { name: "Collapse editor" });
+  const close = editor.getByRole("button", { name: "Close editor" });
 
-  for (const target of [kind, trigger, collapse]) {
+  for (const target of [kind, trigger, close]) {
     const size = await target.evaluate((element) => {
       const rect = element.getBoundingClientRect();
       return { width: Math.round(rect.width), height: Math.round(rect.height) };
@@ -187,7 +187,7 @@ test("image remove controls stay visible on touch devices", async ({
   await actionsTrigger.tap();
   const menu = page.getByRole("menu", { name: `Actions for ${title}` });
   await menu.getByRole("menuitem", { name: "Edit" }).tap();
-  await expect(page.locator("[data-note-editor]")).toBeVisible();
+  await expect(page.locator("[data-note-editor-panel]")).toBeVisible();
 
   const editorRemove = page.getByRole("button", {
     name: /^Remove attached image 1:/,
@@ -253,6 +253,60 @@ test("safe-area viewport and dialogs fit the visible phone area", async ({
   await page.keyboard.press("Escape");
   await expect(palette).toHaveCount(0);
   expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
+});
+
+test("recent notes fit inside the mobile command palette", async ({ page }) => {
+  const stamp = Date.now();
+  const title = `Recent notes ${stamp} with a deliberately long title that must not stretch the palette`;
+  await createNote(page.request, title, "Body", [
+    `long-tag-${stamp}`,
+    `another-tag-${stamp}`,
+  ]);
+
+  await page.goto("/notes");
+  await expect(page.getByRole("heading", { name: "My Notes" })).toBeVisible();
+  const menu = await openNotesMenu(page);
+  await menu.getByRole("button", { name: "Open command palette" }).tap();
+
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await expect(palette).toBeVisible();
+  await expect(palette.getByText("Recent notes", { exact: true })).toBeVisible();
+
+  const option = palette.getByRole("option", { name: new RegExp(`Recent notes ${stamp}`) });
+  await expect(option).toBeVisible();
+
+  const metrics = await option.evaluate((element) => {
+    const paletteElement = element.closest("[data-command-palette]") as HTMLElement | null;
+    const paletteRect = paletteElement?.getBoundingClientRect();
+    const rowRect = element.getBoundingClientRect();
+    const [label, hint] = Array.from(element.children) as HTMLElement[];
+    const labelRect = label.getBoundingClientRect();
+    const hintRect = hint.getBoundingClientRect();
+
+    return {
+      rowInsidePalette: paletteRect
+        ? rowRect.left >= paletteRect.left - 1 &&
+          rowRect.right <= paletteRect.right + 1
+        : false,
+      stacked: hintRect.top >= labelRect.bottom - 1,
+      rowScrollWidth: element.scrollWidth,
+      rowClientWidth: element.clientWidth,
+      paletteScrollWidth: paletteElement?.scrollWidth ?? 0,
+      paletteClientWidth: paletteElement?.clientWidth ?? 0,
+      documentScrollWidth: document.documentElement.scrollWidth,
+      documentClientWidth: document.documentElement.clientWidth,
+    };
+  });
+
+  expect(metrics.rowInsidePalette).toBe(true);
+  expect(metrics.stacked).toBe(true);
+  expect(metrics.rowScrollWidth).toBeLessThanOrEqual(metrics.rowClientWidth + 1);
+  expect(metrics.paletteScrollWidth).toBeLessThanOrEqual(
+    metrics.paletteClientWidth + 1,
+  );
+  expect(metrics.documentScrollWidth).toBeLessThanOrEqual(
+    metrics.documentClientWidth + 1,
+  );
 });
 
 test("dialogs follow a shrunk visual viewport", async ({ page, browserName }) => {

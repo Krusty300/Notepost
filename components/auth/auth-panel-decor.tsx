@@ -4,16 +4,16 @@ import type { CSSProperties } from "react";
 import { motion } from "motion/react";
 
 const SPARKS: { style: CSSProperties; delay: number }[] = [
-  { style: { top: "14%", left: "16%", color: "#2dd4bf" }, delay: 0 },
-  { style: { top: "24%", right: "14%", color: "#ff6b9d" }, delay: 0.5 },
-  { style: { bottom: "22%", left: "12%", color: "#3ecf8e" }, delay: 1 },
-  { style: { bottom: "16%", right: "18%", color: "#ffb84d" }, delay: 1.5 },
+  { style: { top: "14%", left: "16%", color: "var(--surface-accent)" }, delay: 0 },
+  { style: { top: "24%", right: "14%", color: "var(--status-danger)" }, delay: 0.5 },
+  { style: { bottom: "22%", left: "12%", color: "var(--status-success)" }, delay: 1 },
+  { style: { bottom: "16%", right: "18%", color: "var(--status-warning)" }, delay: 1.5 },
 ];
 
 export function AuthPanelDecor() {
   return (
     <div aria-hidden className="pointer-events-none absolute inset-0 z-0">
-      <div className="absolute left-1/2 top-1/2 size-[360px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(closest-side,oklch(0.75_0.12_170/0.35),transparent)] blur-2xl" />
+      <div className="absolute left-1/2 top-1/2 size-[360px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(closest-side,var(--hero-glow),transparent)] blur-2xl" />
 
       <motion.div
         className="absolute left-1/2 top-1/2 size-[300px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed border-surface-accent/25"
@@ -21,7 +21,7 @@ export function AuthPanelDecor() {
         transition={{ duration: 45, repeat: Infinity, ease: "linear" }}
       />
       <motion.div
-        className="absolute left-1/2 top-1/2 size-[390px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed border-emerald-400/20"
+        className="absolute left-1/2 top-1/2 size-[390px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed border-success/20"
         animate={{ rotate: -360 }}
         transition={{ duration: 75, repeat: Infinity, ease: "linear" }}
       />

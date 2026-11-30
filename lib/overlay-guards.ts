@@ -22,6 +22,7 @@ const TRANSIENT_OVERLAY_SELECTOR = [
   "[data-shortcuts-dialog]",
   "[data-command-palette]",
   "[data-tag-manager]",
+  "[data-organization-drawer]",
   "[data-note-history-dialog]",
   "[data-filter-menu]",
   "[data-view-switcher-panel]",
@@ -31,7 +32,7 @@ const TRANSIENT_OVERLAY_SELECTOR = [
 /** Surfaces that should suppress a global keyboard shortcut. */
 export const SHORTCUT_OVERLAY_SELECTOR = TRANSIENT_OVERLAY_SELECTOR;
 
-/** All modal/popover surfaces, including the note editor drawer. */
+/** All modal/popover surfaces, including the live note editor. */
 export const OVERLAY_SELECTOR = [
   TRANSIENT_OVERLAY_SELECTOR,
   "[data-note-editor][data-state='open']",

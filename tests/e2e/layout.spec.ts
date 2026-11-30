@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import {
+  chooseComboboxOption,
   createNote,
   createNotebook,
   uploadImage,
@@ -274,6 +275,103 @@ test("image cards display every zone with long content", async ({ page }) => {
   expect(metrics.bodyFitsHorizontally).toBe(true);
   expect(metrics.coverStartsInsideCard).toBe(true);
   expect(metrics.footerEndsInsideCard).toBe(true);
+});
+
+test("dense image cards keep every zone inside the card", async ({ page }) => {
+  const stamp = Date.now();
+  const title = `Dense cover card ${stamp}`;
+  const image = await uploadImage(page.request);
+  await createNote(
+    page.request,
+    title,
+    [
+      `![cover](/api/images/${image.id})`,
+      "A deliberately long opening paragraph with follow-up details for the dense card excerpt.",
+      "More notes for the preview to clamp without pushing the footer out of the card.",
+    ].join("\n\n"),
+    ["notebook-tag", "review", "follow-up"],
+  );
+
+  await page.goto("/notes");
+  await waitForNotesGrid(page);
+  await page.getByRole("button", { name: "Change view" }).click();
+  const dialog = page.getByRole("dialog", { name: "Views" });
+  await chooseComboboxOption(
+    page,
+    dialog.getByRole("combobox", { name: "Card density" }),
+    "Dense",
+  );
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  for (const width of [1000, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.getByRole("textbox", { name: "Search notes" }).fill(title);
+    await expect(page.getByRole("status").first()).toHaveText("1 note");
+
+    const card = page.locator('[data-slot="card"]').first();
+    await expect(card).toHaveAttribute("data-density", "dense");
+
+    const metrics = await card.evaluate((element) => {
+      const cardElement = element as HTMLElement;
+      const find = (selector: string) =>
+        cardElement.querySelector<HTMLElement>(selector);
+      const cover = find("[data-note-card-cover]");
+      const body = find("[data-note-card-body]");
+      const titleLink = find("[data-note-card-title]");
+      const excerpt = find("[data-note-card-excerpt]");
+      const footer = find("[data-note-card-footer]");
+      const rect = (target: HTMLElement | null) => target?.getBoundingClientRect();
+      const lineHeight = titleLink
+        ? parseFloat(getComputedStyle(titleLink).lineHeight)
+        : 0;
+
+      return {
+        cardHeight: Math.round(rect(cardElement)!.height),
+        coverHeight: Math.round(rect(cover)!.height),
+        titleHeight: Math.round(rect(titleLink)!.height),
+        visibleTitleLines: Math.round(
+          titleLink ? titleLink.clientHeight / lineHeight : 0,
+        ),
+        titleTooltip: titleLink?.getAttribute("title"),
+        bodyFitsVertically: body
+          ? body.scrollHeight <= body.clientHeight + 1
+          : false,
+        bodyFitsHorizontally: body
+          ? body.scrollWidth <= body.clientWidth + 1
+          : false,
+        excerptOverFooter:
+          rect(excerpt) && rect(footer)
+            ? rect(excerpt)!.bottom > rect(footer)!.top + 1
+            : false,
+        footerInside:
+          rect(footer) && rect(cardElement)
+            ? rect(footer)!.bottom <= rect(cardElement)!.bottom + 1
+            : false,
+        documentOverflows:
+          document.documentElement.scrollWidth >
+          document.documentElement.clientWidth + 1,
+      };
+    });
+
+    const context = `width ${width}: ${JSON.stringify(metrics)}`;
+    expect(metrics.cardHeight, context).toBe(288);
+    expect(metrics.coverHeight, context).toBe(80);
+    expect(metrics.visibleTitleLines, context).toBe(1);
+    expect(metrics.titleTooltip, context).toBe(title);
+    expect(metrics.bodyFitsVertically, context).toBe(true);
+    expect(metrics.bodyFitsHorizontally, context).toBe(true);
+    expect(metrics.excerptOverFooter, context).toBe(false);
+    expect(metrics.footerInside, context).toBe(true);
+    expect(metrics.documentOverflows, context).toBe(false);
+  }
+
+  await page.reload();
+  await waitForNotesGrid(page);
+  await expect(page.locator('[data-slot="card"]').first()).toHaveAttribute(
+    "data-density",
+    "dense",
+  );
 });
 
 test("long-title cover cards keep tag borders fully visible", async ({

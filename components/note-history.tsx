@@ -371,10 +371,7 @@ export function NoteHistory({
                       onClick={() => void undoRestore()}
                     >
                       {restoringId ? (
-                        <LoaderCircleIcon
-                          className="size-4 animate-spin"
-                          aria-hidden
-                        />
+                        <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
                       ) : (
                         <RotateCcwIcon aria-hidden />
                       )}
@@ -438,10 +435,7 @@ export function NoteHistory({
                         onClick={() => void confirmRestore()}
                       >
                         {restoringId === pendingRestore.id ? (
-                          <LoaderCircleIcon
-                            className="size-4 animate-spin"
-                            aria-hidden
-                          />
+                          <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
                         ) : (
                           <RotateCcwIcon aria-hidden />
                         )}
@@ -450,13 +444,13 @@ export function NoteHistory({
                     </div>
                   </section>
                 ) : loading ? (
-                  <p
+                  <div
                     role="status"
                     className="flex items-center gap-2 text-sm text-muted-foreground"
                   >
                     <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
-                    Loading versions...
-                  </p>
+                    <span>Loading versions...</span>
+                  </div>
                 ) : !data || data.revisions.length === 0 ? (
                   <div className="rounded-xl border border-dashed px-4 py-10 text-center">
                     <p className="font-medium">No saved versions yet</p>

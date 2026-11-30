@@ -8,6 +8,7 @@ import {
   isDueOverdue,
   isDueToday,
   isNoteKind,
+  isScheduleComplete,
   isReminderDueSoon,
   isReminderNote,
   isReminderOverdue,
@@ -60,7 +61,7 @@ describe("note property tags", () => {
       "due/2026-02-30",
       "remind/2026-11-30T25:00",
       "recur/900d",
-      "snooze/5m",
+      "snooze/7m",
       "type/event",
     ]);
 
@@ -218,6 +219,27 @@ describe("completion helpers", () => {
       isCompletedTask(readNoteProperties(["completed/2026-11-26T12:00"])),
     ).toBe(true);
     expect(isCompletedTask(readNoteProperties(["status/canceled"]))).toBe(false);
+  });
+
+  it("reactivates recurring notes once their next occurrence is scheduled", () => {
+    const now = new Date(2026, 10, 29, 12, 0, 0);
+    const completed = readNoteProperties([
+      "type/reminder",
+      "remind/2026-11-30T09:00",
+      "recur/daily",
+      "completed/2026-11-29T12:00",
+    ]);
+
+    expect(isCompletedTask(completed)).toBe(true);
+    expect(isScheduleComplete(completed, now)).toBe(false);
+
+    const finished = readNoteProperties([
+      "type/reminder",
+      "remind/2026-11-28T09:00",
+      "recur/daily",
+      "completed/2026-11-29T12:00",
+    ]);
+    expect(isScheduleComplete(finished, now)).toBe(true);
   });
 
   it("formats local timestamps and due labels for the editor", () => {

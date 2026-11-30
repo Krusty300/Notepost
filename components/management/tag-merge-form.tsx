@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useMemo, useState, type FormEvent } from "react";
-import { LoaderCircleIcon } from "lucide-react";
+import { LoaderCircleIcon, WorkflowIcon, XIcon } from "lucide-react";
 
 import { ManagementDialog } from "@/components/management/management-dialog";
 import { Button } from "@/components/ui/button";
@@ -102,17 +102,27 @@ export function TagMergeForm({
         <div className="flex flex-wrap justify-end gap-2">
           <Button
             type="button"
+            size="sm"
             variant="outline"
             onClick={onClose}
             disabled={busy}
-            className="min-h-11"
+            className="min-h-11 md:min-h-0"
           >
+            <XIcon aria-hidden />
             Cancel
           </Button>
-          <Button type="submit" disabled={!canSubmit} className="min-h-11">
+          <Button
+            type="submit"
+            size="sm"
+            variant="outline"
+            disabled={!canSubmit}
+            className="min-h-11 md:min-h-0"
+          >
             {busy ? (
               <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
-            ) : null}
+            ) : (
+              <WorkflowIcon aria-hidden />
+            )}
             {busy ? "Merging..." : "Merge tags"}
           </Button>
         </div>

@@ -135,9 +135,11 @@ export function NotebooksApp({ user, initialNotebooks }: NotebooksAppProps) {
         </div>
         <Button
           type="button"
+          size="sm"
+          variant="outline"
           onClick={openCreate}
           disabled={notebooks.length >= MAX_NOTEBOOKS}
-          className="min-h-11"
+          className="min-h-11 shrink-0 md:min-h-0"
         >
           <PlusIcon aria-hidden />
           New notebook

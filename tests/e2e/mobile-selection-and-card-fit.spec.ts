@@ -147,18 +147,29 @@ test("rich note cards keep their elements inside every view at 320px", async ({
   }));
   expect(boardMetrics.fits).toBe(true);
   await expectTouchTarget(
-    boardCard.getByRole("combobox", { name: `Status for ${longTitle}` }),
-    "board status",
+    boardCard.getByRole("button", {
+      name: `Edit task properties for ${longTitle}`,
+    }),
+    "board inspector toggle",
   );
   await expectPageFits(page, "board");
 
   await chooseView(page, "Table");
   const table = page.locator("[data-view-table]");
   await expect(table).toBeVisible();
-  await expect(table.getByRole("row").filter({ hasText: longTitle })).toBeVisible();
+  const tableRow = table.getByRole("row").filter({ hasText: longTitle });
+  await expect(tableRow).toBeVisible();
   await expectTouchTarget(
-    table.getByRole("combobox", { name: `Status for ${longTitle}` }),
-    "table status",
+    tableRow.getByRole("combobox", { name: `Status for ${longTitle}` }),
+    "table status control",
+  );
+  await expectTouchTarget(
+    tableRow.getByRole("combobox", { name: `Priority for ${longTitle}` }),
+    "table priority control",
+  );
+  await expectTouchTarget(
+    tableRow.getByLabel(`Due date for ${longTitle}`),
+    "table due date control",
   );
   await expectPageFits(page, "table");
 

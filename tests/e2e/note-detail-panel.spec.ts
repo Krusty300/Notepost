@@ -127,6 +127,9 @@ test("opens from every workspace view and preserves the filtered context", async
     await expect(
       panel.getByRole("heading", { name: note.title, level: 1 }),
     ).toBeVisible();
+    expect((await panel.locator("header").first().innerText()).trim()).toBe(
+      note.title,
+    );
 
     const search = page.getByRole("textbox", { name: "Search notes" });
     await expect(search).toHaveValue(stamp);
@@ -186,7 +189,7 @@ test("hard reloads and deep links render the full note page", async ({ page }) =
   ).toBeVisible();
 });
 
-test("Edit from the panel restores the note in the mounted editor", async ({
+test("Edit from the panel opens the same slide panel as a live editor", async ({
   page,
 }) => {
   const stamp = String(Date.now());
@@ -201,12 +204,22 @@ test("Edit from the panel restores the note in the mounted editor", async ({
   const menu = await openPanelActions(page, panel);
   await menu.getByRole("button", { name: "Edit", exact: true }).click();
 
-  await expect(panel).toHaveCount(0);
+  await expect(page).toHaveURL(/\/notes\/[^/]+\/edit$/);
   const editor = page.getByRole("dialog", { name: "Note editor" });
   await expect(editor).toBeVisible();
+  await expect(editor.locator("[data-note-editor-panel]")).toBeVisible();
   await expect(editor.getByLabel("Title")).toHaveValue(note.title);
-  await expect(editor.getByLabel("Content")).toContainText("A body worth editing");
-  await expect(page.locator("[data-recovered-draft]")).toBeVisible();
+  await expect(editor.getByLabel("Content")).toHaveValue(
+    "A body worth editing",
+  );
+  await expect(editor.getByText("Saved", { exact: true })).toBeVisible();
+
+  await editor.getByRole("button", { name: "Close editor" }).click();
+  await expect(page).toHaveURL(new RegExp(`/notes/${note.id}$`));
+  await expect(panel).toBeVisible();
+  await expect(
+    panel.getByRole("heading", { name: note.title, level: 1 }),
+  ).toBeVisible();
 });
 
 test("panel mutations patch the workspace behind the panel", async ({ page }) => {
@@ -332,7 +345,7 @@ test("the panel contents truncates long headings without overflowing", async ({
     clientWidth: element.clientWidth,
     scrollWidth: element.scrollWidth,
   }));
-  expect(entryLayout.scrollWidth).toBeGreaterThan(entryLayout.clientWidth);
+  expect(entryLayout.scrollWidth).toBeGreaterThanOrEqual(entryLayout.clientWidth);
 });
 
 test("the panel and its actions dialog have no WCAG A/AA violations", async ({

@@ -256,14 +256,18 @@ export function NoteDetailActionsMenu({
       triggerRef.current?.focus({ preventScroll: true }),
     );
   }, [closeMenu]);
-  const closeProperties = useCallback(() => {
+  const dismissProperties = useCallback(() => {
     setPropertiesOpen(false);
     // Clear a badge-selected field so the next badge click reopens the form.
     onOpenProperties(undefined);
+  }, [onOpenProperties]);
+
+  const closeProperties = useCallback(() => {
+    dismissProperties();
     requestAnimationFrame(() =>
       triggerRef.current?.focus({ preventScroll: true }),
     );
-  }, [onOpenProperties]);
+  }, [dismissProperties]);
 
   useBodyScrollLock(showProperties);
 
@@ -388,6 +392,7 @@ export function NoteDetailActionsMenu({
                   icon={<PencilIcon className="size-4" />}
                   onClick={() => {
                     closeMenu();
+                    dismissProperties();
                     onEdit();
                   }}
                 />

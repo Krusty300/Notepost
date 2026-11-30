@@ -115,11 +115,11 @@ export function NotesMock() {
     <div className="relative mx-auto mt-16 w-full max-w-4xl px-2">
       <div className="overflow-hidden rounded-2xl border bg-card/80 text-left shadow-2xl shadow-surface-accent/10">
         <div className="flex items-center gap-2 border-b px-4 py-3">
-          <span className="size-2.5 rounded-full bg-rose-400/80" />
-          <span className="size-2.5 rounded-full bg-amber-400/80" />
-          <span className="size-2.5 rounded-full bg-emerald-400/80" />
+          <span className="size-2.5 rounded-full bg-danger/80" />
+          <span className="size-2.5 rounded-full bg-warning/80" />
+          <span className="size-2.5 rounded-full bg-success/80" />
           <span className="ml-3 truncate text-xs text-muted-foreground">
-            Notes — your desk
+            Notepost — your desk
           </span>
           <span className="ml-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex">
             <SparklesIcon className="size-3.5" />
@@ -174,9 +174,9 @@ export function NotesMock() {
                       aria-pressed={note.pinned}
                       title={note.pinned ? "Unpin demo note" : "Pin demo note"}
                       className={cn(
-                        "grid size-6 shrink-0 place-items-center rounded-md border transition-colors",
+                        "grid size-6 shrink-0 place-items-center rounded-md transition-colors",
                         note.pinned
-                          ? "border-surface-accent/40 bg-surface-accent/10 text-surface-accent"
+                          ? "text-surface-accent"
                           : "text-muted-foreground hover:bg-muted hover:text-foreground",
                       )}
                     >
@@ -272,7 +272,7 @@ export function NotesMock() {
       </div>
 
       <div className="absolute -right-1 -top-5 flex items-center gap-1.5 rounded-lg border bg-card px-2.5 py-1.5 text-xs text-muted-foreground shadow-lg sm:-right-3">
-        <CheckCircle2Icon className="size-3.5 text-emerald-500" />
+        <CheckCircle2Icon className="size-3.5 text-success" />
         Try it — no signup
       </div>
     </div>

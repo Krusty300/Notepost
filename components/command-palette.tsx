@@ -13,6 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import { SearchIcon } from "lucide-react";
 
+import { useOrganizationUI } from "@/components/organization/organization-provider";
 import { Input } from "@/components/ui/input";
 import { ScrollSlider } from "@/components/ui/scroll-slider";
 import {
@@ -93,6 +94,7 @@ export function CommandPalette({
   onNavigate,
   returnFocusRef: externalReturnFocusRef,
 }: CommandPaletteProps) {
+  const { open: openOrganization } = useOrganizationUI();
   const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const capturedFocusRef = useRef<HTMLElement | null>(null);
@@ -201,14 +203,14 @@ export function CommandPalette({
         group: "Actions",
         label: "Manage tags",
         hint: "Create, rename, or merge tags",
-        run: () => onNavigate("/notes/tags"),
+        run: () => openOrganization("tags"),
       },
       {
         id: "manage-notebooks",
         group: "Actions",
         label: "Manage notebooks",
         hint: "Create, rename, or delete notebooks",
-        run: () => onNavigate("/notes/notebooks"),
+        run: () => openOrganization("notebooks"),
       },
       {
         id: toggleKey,
@@ -314,6 +316,7 @@ export function CommandPalette({
     canSave,
     currentView,
     notebooks,
+    openOrganization,
     onApplyTemplate,
     onClearFilters,
     onFilterNotebook,
@@ -484,15 +487,17 @@ export function CommandPalette({
                   onMouseDown={(event) => event.preventDefault()}
                   onMouseEnter={() => setActiveIndex(index)}
                   onClick={() => runItem(item)}
-                  className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                  className={`flex w-full flex-col items-start gap-0.5 rounded-lg px-3 py-2 text-left text-sm transition-colors sm:flex-row sm:items-center sm:gap-3 ${
                     index === currentIndex
                       ? "bg-accent text-accent-foreground"
                       : "hover:bg-muted/60"
                   }`}
                 >
-                  <span className="truncate font-medium">{item.label}</span>
+                  <span className="min-w-0 w-full truncate font-medium sm:w-auto sm:flex-1">
+                    {item.label}
+                  </span>
                   <span
-                    className={`shrink-0 truncate text-xs ${
+                    className={`min-w-0 max-w-full truncate text-xs sm:max-w-[45%] ${
                       index === currentIndex
                         ? "text-accent-foreground"
                         : "text-muted-foreground"

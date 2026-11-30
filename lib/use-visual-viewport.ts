@@ -52,30 +52,64 @@ function snapshot(): VisualViewportSnapshot {
   return cachedSnapshot;
 }
 
+function serverSnapshot(): VisualViewportSnapshot {
+  return SERVER_SNAPSHOT;
+}
+
+function snapshotsEqual(
+  left: VisualViewportSnapshot | null,
+  right: VisualViewportSnapshot,
+) {
+  if (left === right) return true;
+  if (!left) return false;
+
+  return (
+    left.width === right.width &&
+    left.height === right.height &&
+    left.offsetTop === right.offsetTop &&
+    left.offsetLeft === right.offsetLeft &&
+    left.scale === right.scale &&
+    left.layoutHeight === right.layoutHeight
+  );
+}
+
 function subscribe(onChange: () => void) {
   if (typeof window === "undefined") return () => {};
 
   const viewport = window.visualViewport;
-  if (!viewport) {
-    const update = () => {
-      cachedSnapshot = readViewport();
-      onChange();
-    };
-    window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
-  }
+  let frame = 0;
 
-  const update = () => {
-    cachedSnapshot = readViewport();
+  const publish = () => {
+    frame = 0;
+    const nextSnapshot = readViewport();
+    if (snapshotsEqual(cachedSnapshot, nextSnapshot)) return;
+
+    cachedSnapshot = nextSnapshot;
     onChange();
   };
 
-  viewport.addEventListener("resize", update);
-  viewport.addEventListener("scroll", update);
-  return () => {
-    viewport.removeEventListener("resize", update);
-    viewport.removeEventListener("scroll", update);
+  // Visual viewport scroll/resize events can fire in bursts while a mobile
+  // keyboard opens. Coalescing them and ignoring unchanged snapshots prevents
+  // an update loop when a layout change triggers another viewport event.
+  const schedulePublish = () => {
+    if (frame) return;
+    frame = window.requestAnimationFrame(publish);
   };
+
+  const cleanup = () => {
+    if (frame) window.cancelAnimationFrame(frame);
+    window.removeEventListener("resize", schedulePublish);
+    viewport?.removeEventListener("resize", schedulePublish);
+    viewport?.removeEventListener("scroll", schedulePublish);
+  };
+
+  window.addEventListener("resize", schedulePublish);
+  if (viewport) {
+    viewport.addEventListener("resize", schedulePublish);
+    viewport.addEventListener("scroll", schedulePublish);
+  }
+
+  return cleanup;
 }
 
 /**
@@ -84,5 +118,5 @@ function subscribe(onChange: () => void) {
  * referentially stable between events.
  */
 export function useVisualViewport(): VisualViewportSnapshot {
-  return useSyncExternalStore(subscribe, snapshot, () => SERVER_SNAPSHOT);
+  return useSyncExternalStore(subscribe, snapshot, serverSnapshot);
 }

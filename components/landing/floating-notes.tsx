@@ -10,7 +10,7 @@ const scraps = [
     icon: StickyNoteIcon,
     label: "draft",
     position: "left-[5%] top-[34%]",
-    color: "text-amber-500",
+    color: "text-warning",
     rotate: -7,
     delay: 0,
   },
@@ -18,7 +18,7 @@ const scraps = [
     icon: PinIcon,
     label: "pinned",
     position: "right-[6%] top-[28%]",
-    color: "text-teal-500",
+    color: "text-surface-accent",
     rotate: 6,
     delay: 0.7,
   },
@@ -26,7 +26,7 @@ const scraps = [
     icon: TagsIcon,
     label: "ideas",
     position: "left-[9%] bottom-[18%]",
-    color: "text-emerald-500",
+    color: "text-success",
     rotate: 4,
     delay: 1.3,
   },
@@ -34,7 +34,7 @@ const scraps = [
     icon: SparklesIcon,
     label: "search",
     position: "right-[8%] bottom-[24%]",
-    color: "text-sky-500",
+    color: "text-info",
     rotate: -5,
     delay: 1.9,
   },
@@ -53,7 +53,7 @@ export function FloatingNotes() {
           <motion.div
             key={scrap.label}
             className={cn(
-              "absolute hidden rounded-lg border bg-card/55 px-2.5 py-2 shadow-sm backdrop-blur-sm md:block",
+              "absolute hidden rounded-lg border border-border/70 bg-card/70 px-2.5 py-2 shadow-sm backdrop-blur-sm md:block dark:bg-card",
               scrap.position,
             )}
             initial={{ opacity: 0, y: 18 }}

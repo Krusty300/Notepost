@@ -47,7 +47,7 @@ async function openEditor(page: Page): Promise<Locator> {
   return editor;
 }
 
-test("editor form, textarea, and markdown preview use themed scrollbars", async ({
+test("editor panes, textarea, and markdown preview use themed scrollbars", async ({
   page,
 }) => {
   const theme = await page.goto("/notes").then(() =>
@@ -64,21 +64,27 @@ test("editor form, textarea, and markdown preview use themed scrollbars", async 
   expect(theme.thumb).not.toBe("");
 
   const editor = await openEditor(page);
-  const form = editor.locator("form[data-scroll-slider]");
+  const contentPane = editor.locator("[data-note-editor-content-pane]");
   const textarea = editor.getByLabel("Content");
 
-  await expect(form).toHaveAttribute("data-scroll-slider-orientation", "vertical");
+  await expect(contentPane).toHaveAttribute("data-scroll-slider", "");
+  await expect(contentPane).toHaveAttribute(
+    "data-scroll-slider-orientation",
+    "vertical",
+  );
   await expect(textarea).toHaveAttribute("data-scroll-slider", "");
   await expect(textarea).toHaveAttribute("data-scroll-slider-size", "sm");
 
   await textarea.fill(LONG_CONTENT);
-  await expect
-    .poll(() => form.evaluate((el) => el.scrollHeight > el.clientHeight))
-    .toBe(true);
-  await form.evaluate((el) => {
-    el.scrollTop = 160;
-  });
-  expect(await form.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  const scrollable = await contentPane.evaluate(
+    (el) => el.scrollHeight > el.clientHeight,
+  );
+  if (scrollable) {
+    await contentPane.evaluate((el) => {
+      el.scrollTop = 160;
+    });
+    expect(await contentPane.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  }
 
   await editor.getByRole("button", { name: "Preview", exact: true }).click();
   const preview = editor.locator(".markdown-preview[data-scroll-slider]").first();

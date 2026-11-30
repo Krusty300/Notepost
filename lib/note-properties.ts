@@ -6,6 +6,10 @@ import {
   type NoteKind,
   type NotePropertyKey,
 } from "@/lib/note-kinds";
+import {
+  decodeOccurrence,
+  encodeOccurrence,
+} from "@/lib/occurrence-codes";
 import { MAX_TAG_LENGTH, MAX_TAGS_PER_NOTE } from "@/lib/tag-manager";
 
 export {
@@ -35,8 +39,19 @@ export type Priority = (typeof PRIORITIES)[number];
 export const FIXED_RECURRENCES = ["daily", "weekly", "monthly", "yearly"] as const;
 export type Recurrence = (typeof FIXED_RECURRENCES)[number] | `${number}d`;
 
-export const SNOOZE_DURATIONS = ["15m", "1h", "1d"] as const;
+export const SNOOZE_DURATIONS = [
+  "5m",
+  "15m",
+  "30m",
+  "1h",
+  "3h",
+  "1d",
+  "1w",
+] as const;
 export type SnoozeDuration = (typeof SNOOZE_DURATIONS)[number];
+
+export const MAX_SNOOZE_HISTORY = 4;
+export const MAX_RECURRENCE_EXCEPTIONS = 4;
 
 export const PROPERTY_KEYS = NOTE_PROPERTY_KEYS;
 export type PropertyKey = NotePropertyKey;
@@ -59,6 +74,17 @@ export type DueProperty = {
   allDay: boolean;
 };
 
+export type SnoozeLog = {
+  duration: SnoozeDuration;
+  /** When the snooze was applied, not when the reminder will fire. */
+  at: string;
+};
+
+export type MovedOccurrence = {
+  from: string;
+  to: string;
+};
+
 export type NoteProperties = {
   kind: NoteKind;
   status: TaskStatus | null;
@@ -68,6 +94,12 @@ export type NoteProperties = {
   recurrence: Recurrence | null;
   completedAt: string | null;
   snooze: SnoozeDuration | null;
+  /** Oldest-to-newest list of one-off skips. */
+  skippedOccurrences: string[];
+  /** Oldest-to-newest list of one-off moves. */
+  movedOccurrences: MovedOccurrence[];
+  /** Oldest-to-newest snooze audit trail shown on the detail page. */
+  snoozeHistory: SnoozeLog[];
   /** Every reserved tag, including values the parser did not recognize. */
   reservedTags: string[];
 };
@@ -81,6 +113,9 @@ export type NotePropertyPatch = {
   recurrence?: Recurrence | null;
   completedAt?: string | null;
   snooze?: SnoozeDuration | null;
+  skipOccurrences?: string[] | null;
+  moveOccurrences?: MovedOccurrence[] | null;
+  snoozeLog?: SnoozeLog[] | null;
 };
 
 type ParsedPropertyTag = {
@@ -174,6 +209,9 @@ export function readNoteProperties(tags: string[]): NoteProperties {
     recurrence: null,
     completedAt: null,
     snooze: null,
+    skippedOccurrences: [],
+    movedOccurrences: [],
+    snoozeHistory: [],
     reservedTags: [],
   };
 
@@ -225,6 +263,36 @@ export function readNoteProperties(tags: string[]): NoteProperties {
           result.snooze = parsed.value as SnoozeDuration;
         }
         break;
+      case "skip": {
+        for (const code of parsed.value.split(",")) {
+          const occurrence = decodeOccurrence(code);
+          if (occurrence) result.skippedOccurrences.push(occurrence);
+        }
+        break;
+      }
+      case "move": {
+        for (const pair of parsed.value.split(",")) {
+          const [fromCode, toCode] = pair.split(":");
+          const from = decodeOccurrence(fromCode ?? "");
+          const to = decodeOccurrence(toCode ?? "");
+          if (from && to) result.movedOccurrences.push({ from, to });
+        }
+        break;
+      }
+      case "snoozed": {
+        for (const entry of parsed.value.split(",")) {
+          const separator = entry.indexOf("@");
+          const duration = entry.slice(0, separator);
+          const at = decodeOccurrence(entry.slice(separator + 1));
+          if (separator > 0 && at && hasOwn(SNOOZE_DURATIONS, duration)) {
+            result.snoozeHistory.push({
+              duration: duration as SnoozeDuration,
+              at,
+            });
+          }
+        }
+        break;
+      }
     }
   }
 
@@ -257,14 +325,29 @@ export function isCompletedNote(properties: NoteProperties) {
   return isCompletedTask(properties);
 }
 
-/**
- * Completion for non-task kinds ignores legacy task status tags. Only an
- * explicit completion timestamp marks a reminder done.
- */
-export function isNoteComplete(properties: NoteProperties) {
+/** Whether the note carries an explicit completion marker. */
+export function hasCompletionMarker(properties: NoteProperties) {
   return properties.kind === "task"
     ? isCompletedTask(properties)
     : properties.completedAt !== null;
+}
+
+/** The UI completion flag, including the last-completed timestamp. */
+export function isNoteComplete(properties: NoteProperties) {
+  return hasCompletionMarker(properties);
+}
+
+/**
+ * Scheduling treats a recurring note as finished only when no future
+ * occurrence remains. Completion history stays on the note, but the next
+ * occurrence should still notify and appear in the agenda.
+ */
+export function isScheduleComplete(properties: NoteProperties, now = new Date()) {
+  if (!hasCompletionMarker(properties)) return false;
+  if (!properties.recurrence) return true;
+
+  const next = effectiveRemindAt(properties) ?? properties.remindAt;
+  return next ? isTemporalBefore(next, now) : true;
 }
 
 function propertyTag(key: PropertyKey, value: string | null) {
@@ -279,6 +362,63 @@ function dueTag(due: DueProperty | string | null | undefined) {
   return propertyTag("due", normalizeTemporalValue(value));
 }
 
+/** Packs short values into as few reserved tags as the tag length allows. */
+function chunkTagValues(key: PropertyKey, values: string[]) {
+  const chunks: string[] = [];
+  let current: string[] = [];
+
+  for (const value of values) {
+    if (propertyTag(key, value) === null) continue;
+    const candidate = [...current, value].join(",");
+    if (current.length > 0 && propertyTag(key, candidate) === null) {
+      chunks.push(current.join(","));
+      current = [value];
+    } else {
+      current.push(value);
+    }
+  }
+  if (current.length > 0) chunks.push(current.join(","));
+
+  return chunks.map((chunk) => propertyTag(key, chunk)).filter(Boolean) as string[];
+}
+
+function skipTags(values: string[]) {
+  return chunkTagValues(
+    "skip",
+    values
+      .slice(-MAX_RECURRENCE_EXCEPTIONS)
+      .map(encodeOccurrence)
+      .filter((code): code is string => Boolean(code)),
+  );
+}
+
+function moveTags(entries: MovedOccurrence[]) {
+  return chunkTagValues(
+    "move",
+    entries
+      .slice(-MAX_RECURRENCE_EXCEPTIONS)
+      .map((entry) => {
+        const from = encodeOccurrence(entry.from);
+        const to = encodeOccurrence(entry.to);
+        return from && to ? `${from}:${to}` : null;
+      })
+      .filter((value): value is string => Boolean(value)),
+  );
+}
+
+function snoozeLogTags(entries: SnoozeLog[]) {
+  return chunkTagValues(
+    "snoozed",
+    entries
+      .slice(-MAX_SNOOZE_HISTORY)
+      .map((entry) => {
+        const code = encodeOccurrence(entry.at);
+        return code ? `${entry.duration}@${code}` : null;
+      })
+      .filter((value): value is string => Boolean(value)),
+  );
+}
+
 /**
  * Rewrites only the reserved namespaces present in `patch`; ordinary tags and
  * reserved tags from untouched namespaces are preserved.
@@ -287,10 +427,9 @@ export function writePropertyTags(tags: string[], patch: NotePropertyPatch) {
   const removedKeys = new Set<PropertyKey>();
   const additions: string[] = [];
 
-  function replace(key: PropertyKey, tag: string | null) {
-    if (tag === undefined) return;
+  function replace(key: PropertyKey, ...nextTags: (string | null | undefined)[]) {
     removedKeys.add(key);
-    if (tag) additions.push(tag);
+    additions.push(...nextTags.filter((tag): tag is string => Boolean(tag)));
   }
 
   if ("kind" in patch) {
@@ -319,6 +458,15 @@ export function writePropertyTags(tags: string[], patch: NotePropertyPatch) {
   }
   if ("snooze" in patch) {
     replace("snooze", propertyTag("snooze", patch.snooze ?? null));
+  }
+  if ("skipOccurrences" in patch) {
+    replace("skip", ...skipTags(patch.skipOccurrences ?? []));
+  }
+  if ("moveOccurrences" in patch) {
+    replace("move", ...moveTags(patch.moveOccurrences ?? []));
+  }
+  if ("snoozeLog" in patch) {
+    replace("snoozed", ...snoozeLogTags(patch.snoozeLog ?? []));
   }
 
   const seen = new Set<string>();
@@ -379,6 +527,15 @@ export function writeKindPropertyTags(
     scoped.completedAt = patch.completedAt;
   }
   if ("snooze" in patch && allowed.has("snooze")) scoped.snooze = patch.snooze;
+  if ("skipOccurrences" in patch && allowed.has("skip")) {
+    scoped.skipOccurrences = patch.skipOccurrences;
+  }
+  if ("moveOccurrences" in patch && allowed.has("move")) {
+    scoped.moveOccurrences = patch.moveOccurrences;
+  }
+  if ("snoozeLog" in patch && allowed.has("snoozed")) {
+    scoped.snoozeLog = patch.snoozeLog;
+  }
 
   const next = writePropertyTags(tags, scoped);
   const changedKind = "kind" in patch && patch.kind !== resolveNoteKind(tags);
@@ -402,6 +559,9 @@ export function propertyTagsFromProperties(properties: NoteProperties) {
       recurrence: properties.recurrence,
       completedAt: properties.completedAt,
       snooze: properties.snooze,
+      skipOccurrences: properties.skippedOccurrences,
+      moveOccurrences: properties.movedOccurrences,
+      snoozeLog: properties.snoozeHistory,
     },
     properties.kind,
     { stripDisallowed: true },
@@ -449,9 +609,13 @@ export function recurrenceLabel(value: Recurrence) {
 
 export function snoozeLabel(value: SnoozeDuration) {
   return {
+    "5m": "5 minutes",
     "15m": "15 minutes",
+    "30m": "30 minutes",
     "1h": "1 hour",
+    "3h": "3 hours",
     "1d": "1 day",
+    "1w": "1 week",
   }[value];
 }
 
@@ -538,9 +702,13 @@ export function isDueToday(due: DueProperty | null, now = new Date()) {
 }
 
 const SNOOZE_MINUTES: Record<SnoozeDuration, number> = {
+  "5m": 5,
   "15m": 15,
+  "30m": 30,
   "1h": 60,
+  "3h": 180,
   "1d": 24 * 60,
+  "1w": 7 * 24 * 60,
 };
 
 const REMINDER_SOON_WINDOW_MS = 60 * 60 * 1000;
@@ -600,7 +768,7 @@ export function effectiveRemindAt(properties: NoteProperties) {
 }
 
 export function isReminderOverdue(properties: NoteProperties, now = new Date()) {
-  if (isNoteComplete(properties)) return false;
+  if (isScheduleComplete(properties, now)) return false;
   const effective = effectiveRemindAt(properties);
   return Boolean(effective && isTemporalBefore(effective, now));
 }
@@ -609,7 +777,7 @@ export function isReminderDueSoon(
   properties: NoteProperties,
   now = new Date(),
 ) {
-  if (isNoteComplete(properties) || isReminderOverdue(properties, now)) {
+  if (isScheduleComplete(properties, now) || isReminderOverdue(properties, now)) {
     return false;
   }
   const effective = effectiveRemindAt(properties);
@@ -623,14 +791,14 @@ export function reminderUrgency(
   properties: NoteProperties,
   now = new Date(),
 ): ReminderUrgency {
-  if (isNoteComplete(properties)) return "completed";
+  if (isScheduleComplete(properties, now)) return "completed";
   if (!properties.remindAt) return "unscheduled";
   if (isReminderOverdue(properties, now)) return "overdue";
   if (isReminderDueSoon(properties, now)) return "soon";
   return "later";
 }
 
-function addRecurrenceInterval(value: string, recurrence: Recurrence) {
+export function addRecurrenceInterval(value: string, recurrence: Recurrence) {
   const parsed = temporalValueParts(value);
   if (!parsed) return null;
 
@@ -675,13 +843,29 @@ export function advanceRecurrence(properties: NoteProperties, now = new Date()) 
   const base = effectiveRemindAt(properties) ?? properties.remindAt;
   if (!base) return null;
 
+  const skipped = new Set(properties.skippedOccurrences);
   let candidate = addRecurrenceInterval(base, properties.recurrence);
-  for (
-    let attempts = 0;
-    candidate && isTemporalBefore(candidate, now) && attempts < 10_000;
-    attempts += 1
-  ) {
+
+  for (let attempts = 0; candidate && attempts < 10_000; attempts += 1) {
+    if (skipped.has(candidate)) {
+      candidate = addRecurrenceInterval(candidate, properties.recurrence);
+      continue;
+    }
+
+    const moved = properties.movedOccurrences.find(
+      (entry) => entry.from === candidate,
+    );
+    if (moved) {
+      if (isTemporalBefore(moved.to, now)) {
+        candidate = addRecurrenceInterval(moved.to, properties.recurrence);
+        continue;
+      }
+      return moved.to;
+    }
+
+    if (!isTemporalBefore(candidate, now)) return candidate;
     candidate = addRecurrenceInterval(candidate, properties.recurrence);
   }
-  return candidate;
+
+  return null;
 }

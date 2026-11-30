@@ -16,7 +16,7 @@ export function Logo({ className }: { className?: string }) {
         className="size-9 shrink-0 object-contain"
       />
       <span className="text-lg text-foreground">
-        Notes<span className="text-surface-accent">.</span>
+        Notepost<span className="text-surface-accent">.</span>
       </span>
     </span>
   );

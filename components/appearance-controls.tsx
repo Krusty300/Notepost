@@ -95,13 +95,13 @@ export function AppearanceControls({ className }: { className?: string }) {
                 onClick={() => setAccent(option.value)}
                 style={{ backgroundColor: option.color }}
                 className={cn(
-                  "grid size-8 place-items-center rounded-full border border-black/10 transition-transform hover:scale-105",
+                  "grid size-8 place-items-center rounded-full border border-border transition-transform hover:scale-105",
                   accent === option.value &&
                     "ring-2 ring-ring ring-offset-2 ring-offset-background",
                 )}
               >
                 {accent === option.value && (
-                  <CheckIcon className="size-3.5 text-white" />
+                  <CheckIcon className="size-3.5 text-surface-accent-foreground" />
                 )}
               </button>
             ))}

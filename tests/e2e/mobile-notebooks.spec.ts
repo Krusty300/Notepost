@@ -115,12 +115,23 @@ for (const viewport of VIEWPORTS) {
     await page.getByRole("button", { name: "More actions" }).tap();
     const menu = page.getByRole("dialog", { name: "More actions" });
     await expect(menu).toBeVisible();
-    await menu.getByRole("link", { name: "Manage notebooks" }).click();
-    await expect(page).toHaveURL(/\/notes\/notebooks$/);
-    await expectNoHorizontalOverflow(page, `${viewport.label} manage page`);
+    await menu.getByRole("button", { name: "Manage notebooks" }).click();
+    await expect(page).toHaveURL(/\/notes\?organize=notebooks$/);
+    await expectNoHorizontalOverflow(page, `${viewport.label} manage drawer`);
 
     const createTrigger = page.getByRole("button", { name: "New notebook" });
     await expectTouchTarget(createTrigger, "new notebook trigger");
+
+    const drawer = page.getByRole("dialog", { name: "Organize notes" });
+    const searchBox = drawer.getByRole("searchbox", {
+      name: "Search notebooks",
+    });
+    const searchRect = await searchBox.boundingBox();
+    const createRect = await createTrigger.boundingBox();
+    expect(searchRect, `${viewport.label} notebook search`).not.toBeNull();
+    expect(createRect, `${viewport.label} new notebook button`).not.toBeNull();
+    expect(Math.abs(searchRect!.y - createRect!.y)).toBeLessThan(12);
+
     await createTrigger.tap();
 
     const dialog = page.getByRole("dialog", { name: "New notebook" });
@@ -146,6 +157,19 @@ for (const viewport of VIEWPORTS) {
       page.locator("[data-notebook-row]").filter({ hasText: secondName }),
     ).toBeVisible();
     await expectNoHorizontalOverflow(page, `${viewport.label} created notebook`);
+
+    // The nested form releases its lock, but the organization drawer remains
+    // modal until it is closed explicitly.
+    await expect
+      .poll(async () =>
+        page.evaluate(() => document.body.style.overflow === "hidden"),
+      )
+      .toBe(true);
+
+    await drawer
+      .getByRole("button", { name: "Close organization drawer" })
+      .tap();
+    await expect(drawer).toHaveCount(0);
     await expect
       .poll(async () =>
         page.evaluate(() => document.body.style.overflow !== "hidden"),
@@ -161,7 +185,7 @@ for (const viewport of VIEWPORTS) {
     });
     await expectTouchTarget(editorNotebook, "editor notebook select");
     await chooseComboboxOption(page, editorNotebook, name);
-    await page.getByRole("button", { name: "Collapse editor" }).tap();
+    await page.getByRole("button", { name: "Close editor" }).tap();
 
     const noteCheckbox = page.getByRole("checkbox", {
       name: `Select ${note.title}`,

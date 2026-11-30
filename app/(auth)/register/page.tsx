@@ -5,7 +5,7 @@ export const metadata: Metadata = {
   title: "Create account",
   description: "Create a free account and start capturing notes in one calm space.",
   openGraph: {
-    title: "Create account · Notes",
+    title: "Create account · Notepost",
     description: "Create a free account and start capturing notes in one calm space.",
     url: "/register",
     type: "website",

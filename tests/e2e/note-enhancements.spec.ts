@@ -200,3 +200,56 @@ test("version history compares revisions and confirms reversible restores", asyn
     "changed body",
   );
 });
+
+test("opening an older revision as a draft hands it to the live editor", async ({
+  page,
+}) => {
+  const stamp = String(Date.now());
+  const title = `History draft ${stamp}`;
+  const note = await createNote(page.request, title, "original body");
+  const firstPatch = await page.request.patch(`/api/notes/${note.id}`, {
+    data: { content: "middle body" },
+  });
+  expect(firstPatch.ok(), await firstPatch.text()).toBeTruthy();
+  const patch = await page.request.patch(`/api/notes/${note.id}`, {
+    data: { content: "changed body" },
+  });
+  expect(patch.ok(), await patch.text()).toBeTruthy();
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(`/api/notes/${note.id}/revisions`);
+      if (!response.ok()) return 0;
+      const data = (await response.json()) as { revisions?: unknown[] };
+      return data.revisions?.length ?? 0;
+    })
+    .toBeGreaterThanOrEqual(2);
+
+  await page.goto("/notes");
+  await waitForNotesGrid(page);
+  await page.getByRole("textbox", { name: "Search notes" }).fill(title);
+  await page.getByRole("link", { name: title, exact: true }).click();
+
+  const menu = await openNoteActions(page);
+  await menu
+    .getByRole("button", { name: `Version history for ${title}` })
+    .click();
+  const dialog = page.locator("[data-note-history-dialog]");
+  await expect
+    .poll(async () => dialog.locator("ol > li").count(), { timeout: 15_000 })
+    .toBeGreaterThanOrEqual(2);
+
+  await dialog.locator("ol > li").nth(1).getByRole("button", { name: /^Restore version from/ }).click();
+  await dialog
+    .locator("[data-note-history-confirm]")
+    .getByRole("button", { name: "Open as draft" })
+    .click();
+
+  await expect(page).toHaveURL(new RegExp(`/notes/${note.id}/edit$`));
+  const editor = page.getByRole("dialog", { name: "Note editor" });
+  await expect(editor.getByLabel("Content")).toHaveValue("original body");
+  await expect(editor.locator("[data-recovered-draft]")).toBeVisible();
+
+  const saved = await page.request.get(`/api/notes/${note.id}`);
+  const data = (await saved.json()) as { content: string };
+  expect(data.content).toBe("changed body");
+});

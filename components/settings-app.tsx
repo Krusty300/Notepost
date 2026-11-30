@@ -21,6 +21,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { AppearanceSettings } from "@/components/appearance-settings";
 import { PasswordInput } from "@/components/auth/password-input";
 import { PasswordStrength } from "@/components/auth/password-strength";
+import { ReminderNotifications } from "@/components/reminder-notifications";
 import { ViewSwitcher } from "@/components/view-switcher";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
@@ -1018,6 +1019,22 @@ export function SettingsApp({ user }: SettingsAppProps) {
 
         <Card className="surface-shadow gap-5">
           <CardHeader>
+            <CardTitle>Browser reminders</CardTitle>
+            <CardDescription>
+              Show desktop notifications for due reminders while Notepost is open.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ReminderNotifications
+              userId={user.id}
+              notes={[]}
+              variant="settings"
+            />
+          </CardContent>
+        </Card>
+
+        <Card className="surface-shadow gap-5">
+          <CardHeader>
             <CardTitle>Workspace view</CardTitle>
             <CardDescription>
               The view shown when you open your notes on this device.
@@ -1119,7 +1136,9 @@ export function SettingsApp({ user }: SettingsAppProps) {
           </CardHeader>
           <CardContent className="space-y-4">
             {!imagesLoaded ? (
-              <p className="text-sm text-muted-foreground">Loading images...</p>
+              <p role="status" className="py-8 text-sm text-muted-foreground">
+                Loading images...
+              </p>
             ) : images.length === 0 ? (
               <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
                 No uploaded images yet. Add one from the note editor.
@@ -1286,10 +1305,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                       className="min-h-11"
                     >
                       {dataBusy === "import" ? (
-                        <LoaderCircleIcon
-                          className="size-4 animate-spin"
-                          aria-hidden
-                        />
+                        <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
                       ) : (
                         <UploadIcon aria-hidden />
                       )}
@@ -1313,10 +1329,7 @@ export function SettingsApp({ user }: SettingsAppProps) {
                     className="min-h-11"
                   >
                     {dataBusy === "preview" ? (
-                      <LoaderCircleIcon
-                        className="size-4 animate-spin"
-                        aria-hidden
-                      />
+                      <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
                     ) : (
                       <UploadIcon aria-hidden />
                     )}
@@ -1472,7 +1485,9 @@ export function SettingsApp({ user }: SettingsAppProps) {
             </div>
 
             {!backupsLoaded ? (
-              <p className="text-sm text-muted-foreground">Loading backups...</p>
+              <p role="status" className="py-8 text-sm text-muted-foreground">
+                Loading backups...
+              </p>
             ) : backups.length === 0 ? (
               <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
                 No saved backups yet. Create one before a major import or cleanup.

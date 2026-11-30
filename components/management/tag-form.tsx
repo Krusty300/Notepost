@@ -1,20 +1,19 @@
 "use client";
 
-import { useId, useRef, useState, type FormEvent } from "react";
-import { LoaderCircleIcon } from "lucide-react";
+import { useRef, useState, type FormEvent } from "react";
+import {
+  LoaderCircleIcon,
+  PencilIcon,
+  PlusIcon,
+  XIcon,
+} from "lucide-react";
 
 import { ManagementDialog } from "@/components/management/management-dialog";
-import { TAG_COLOR_CLASSES } from "@/components/management/tag-color";
+import { TagColorPicker } from "@/components/management/tag-color-picker";
 import { Button } from "@/components/ui/button";
-import { Field, InputField, TextareaField } from "@/components/ui/field";
+import { InputField, TextareaField } from "@/components/ui/field";
 import { FormStatus } from "@/components/ui/form-status";
-import { Select } from "@/components/ui/select";
-import {
-  TAG_COLORS,
-  TAG_COLOR_LABELS,
-  type Tag,
-  type TagColor,
-} from "@/lib/notes-shared";
+import { type Tag, type TagColor } from "@/lib/notes-shared";
 import { MAX_TAG_LENGTH } from "@/lib/tag-manager";
 
 export type TagFormValues = {
@@ -32,7 +31,7 @@ type TagFormProps = {
   onClose: () => void;
 };
 
-/** Create or edit a tag directory entry. Shared by the tags management page. */
+/** Create or edit a tag directory entry in the shared organization drawer. */
 export function TagForm({
   open,
   tag,
@@ -42,7 +41,6 @@ export function TagForm({
   onClose,
 }: TagFormProps) {
   const nameRef = useRef<HTMLInputElement>(null);
-  const colorId = useId();
   const [name, setName] = useState(tag?.name ?? "");
   const [color, setColor] = useState<TagColor>(tag?.color ?? "none");
   const [description, setDescription] = useState(tag?.description ?? "");
@@ -76,30 +74,11 @@ export function TagForm({
           className="min-h-11"
         />
 
-        <Field
-          label="Color"
-          htmlFor={colorId}
-          description="Optional. Adds a swatch to tag chips and lists."
-        >
-          <div className="flex items-center gap-2">
-            <span
-              aria-hidden
-              className={`size-4 shrink-0 rounded-full border ${TAG_COLOR_CLASSES[color]}`}
-            />
-            <Select
-              id={colorId}
-              value={color}
-              onChange={(event) => setColor(event.target.value as TagColor)}
-              className="min-h-11"
-            >
-              {TAG_COLORS.map((value) => (
-                <option key={value} value={value}>
-                  {TAG_COLOR_LABELS[value]}
-                </option>
-              ))}
-            </Select>
-          </div>
-        </Field>
+        <TagColorPicker
+          value={color}
+          onChange={setColor}
+          disabled={busy}
+        />
 
         <TextareaField
           label="Description"
@@ -115,17 +94,29 @@ export function TagForm({
         <div className="flex flex-wrap justify-end gap-2">
           <Button
             type="button"
+            size="sm"
             variant="outline"
             onClick={onClose}
             disabled={busy}
-            className="min-h-11"
+            className="min-h-11 md:min-h-0"
           >
+            <XIcon aria-hidden />
             Cancel
           </Button>
-          <Button type="submit" disabled={!canSubmit} className="min-h-11">
+          <Button
+            type="submit"
+            size="sm"
+            variant="outline"
+            disabled={!canSubmit}
+            className="min-h-11 md:min-h-0"
+          >
             {busy ? (
               <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
-            ) : null}
+            ) : tag ? (
+              <PencilIcon aria-hidden />
+            ) : (
+              <PlusIcon aria-hidden />
+            )}
             {busy ? "Saving..." : tag ? "Save tag" : "Create tag"}
           </Button>
         </div>

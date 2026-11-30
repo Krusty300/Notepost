@@ -77,7 +77,7 @@ export function LandingHeader({ links }: { links: readonly HeaderLink[] }) {
       </div>
 
       <div className="mx-auto flex w-full max-w-6xl items-center justify-between px-5 py-4">
-        <Link href="/" aria-label="Notes home" onClick={() => setMenuOpen(false)}>
+        <Link href="/" aria-label="Notepost home" onClick={() => setMenuOpen(false)}>
           <Logo />
         </Link>
 

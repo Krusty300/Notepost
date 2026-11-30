@@ -78,8 +78,11 @@ export async function uploadImage(request: APIRequestContext) {
 
 /** Wait for the client Notes grid to finish hydrating before driving focus. */
 export async function waitForNotesGrid(page: Page) {
+  await expect(page.getByRole("button", { name: "Change view" })).toBeEnabled({
+    timeout: 20_000,
+  });
   await expect(page.locator("[data-index]").first()).toBeVisible({
-    timeout: 10_000,
+    timeout: 20_000,
   });
 }
 

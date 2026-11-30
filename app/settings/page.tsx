@@ -6,7 +6,7 @@ import { getCurrentUser } from "@/lib/session";
 
 export const metadata: Metadata = {
   title: "Settings",
-  description: "Manage your Notes account, appearance, and backups.",
+  description: "Manage your Notepost account, appearance, and backups.",
   robots: {
     index: false,
     follow: false,

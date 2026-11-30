@@ -98,12 +98,17 @@ function Combobox({
     () => options.filter((option) => collects(option, query)),
     [options, query],
   );
+  // Some option lists already include an explicit empty-value choice. Adding a
+  // second synthetic clear option would duplicate both the React key and the
+  // visible choice.
+  const prependClear =
+    clearable && !options.some((option) => option.value === "");
   const items = useMemo<ComboboxOption[]>(
     () =>
-      clearable
+      prependClear
         ? [{ value: "", label: clearLabel }, ...filteredOptions]
         : filteredOptions,
-    [clearable, clearLabel, filteredOptions],
+    [clearLabel, filteredOptions, prependClear],
   );
   const selected = options.find((option) => option.value === value);
 
@@ -129,11 +134,11 @@ function Combobox({
     if (disabled) return;
     announcePickerOpen(pickerTokenRef.current);
     const selectedIndex = options.findIndex((option) => option.value === value);
-    const nextIndex = selectedIndex < 0 ? 0 : selectedIndex + (clearable ? 1 : 0);
+    const nextIndex = selectedIndex < 0 ? 0 : selectedIndex + (prependClear ? 1 : 0);
     setActiveIndex(Math.min(nextIndex, Math.max(0, items.length - 1)));
     setQuery("");
     setOpen(true);
-  }, [clearable, disabled, items.length, options, value]);
+  }, [disabled, items.length, options, prependClear, value]);
 
   const choose = useCallback(
     (option: ComboboxOption) => {
@@ -333,7 +338,7 @@ function Combobox({
                 ) : (
                   items.map((option, index) => (
                     <button
-                      key={option.value || "__clear"}
+                      key={`${option.value || "__clear"}-${index}`}
                       id={`${listId}-${index}`}
                       type="button"
                       role="option"

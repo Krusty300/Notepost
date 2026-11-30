@@ -25,7 +25,6 @@ import {
   ClockIcon,
   CopyIcon,
   HistoryIcon,
-  PencilIcon,
   PinIcon,
   PlusIcon,
   SearchIcon,
@@ -58,15 +57,16 @@ import { NotePropertiesPanel } from "@/components/note-properties-panel";
 import { NoteTagBadges } from "@/components/note-tag-badges";
 import { NotesActionsMenu } from "@/components/notes-actions-menu";
 import { OpenNoteButton } from "@/components/open-note-button";
+import { ReminderNotifications } from "@/components/reminder-notifications";
 import { LinkDialog } from "@/components/link-dialog";
 import { ShareNote } from "@/components/share-note";
 import { ShortcutsHelp } from "@/components/shortcuts-help";
 import { TagPicker } from "@/components/tag-picker";
 import {
+  PRIORITY_OPTIONS,
   RECURRENCE_OPTIONS,
   SNOOZE_OPTIONS,
   STATUS_OPTIONS,
-  PRIORITY_OPTIONS,
 } from "@/components/task-form-popover";
 import { TaskPropertyBadges } from "@/components/task-property-badges";
 import { ViewSwitcher } from "@/components/view-switcher";
@@ -101,7 +101,6 @@ import {
   isReservedPropertyTag,
   isTaskNote,
   localDateTimeValue,
-  noteKindTag,
   notePropertySummary,
   readNoteProperties,
   resolveNoteKind,
@@ -144,9 +143,10 @@ import {
 } from "@/lib/images-shared";
 import {
   NOTE_DELETED_EVENT,
-  NOTE_OPEN_DRAFT_EVENT,
   NOTE_UPDATED_EVENT,
+  NOTES_REFRESH_EVENT,
   readEventDetail,
+  type OrganizationRefreshDetail,
 } from "@/lib/note-events";
 import {
   MAX_NOTE_CONTENT_LENGTH,
@@ -222,38 +222,10 @@ type StagedImageRemoval = {
   spans: ImageReferenceSpan[];
 };
 
-type Draft = FormState & {
-  editingId: string | null;
-  updatedAt?: string | null;
-  stagedImageRemovals?: StagedImageRemoval[];
-};
-
 type RecoveredDraftState =
   | { kind: "recovered" }
   | { kind: "changed"; note: Note }
   | { kind: "deleted" };
-
-function parseStagedImageRemovals(value: unknown): StagedImageRemoval[] {
-  if (!Array.isArray(value)) return [];
-
-  return value
-    .filter((item): item is StagedImageRemoval => {
-      if (!item || typeof item !== "object") return false;
-      const candidate = item as Partial<StagedImageRemoval>;
-      return (
-        typeof candidate.id === "string" &&
-        Array.isArray(candidate.spans) &&
-        candidate.spans.every(
-          (span) =>
-            span &&
-            typeof span.start === "number" &&
-            Number.isFinite(span.start) &&
-            typeof span.text === "string",
-        )
-      );
-    })
-    .slice(0, 20);
-}
 
 type Toast = {
   message: string;
@@ -523,6 +495,7 @@ export function NotesApp({
   const router = useRouter();
   const [notes, setNotes] = useState<Note[]>(initialNotes);
   const [availableTags, setAvailableTags] = useState<string[]>(initialTags);
+  const [tagDirectory, setTagDirectory] = useState<Tag[]>(initialTagDirectory);
   const [notebooks, setNotebooks] = useState<Notebook[]>(initialNotebooks);
   const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
   const [form, setForm] = useState<FormState>(emptyForm);
@@ -556,7 +529,6 @@ export function NotesApp({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
-  const [draftReady, setDraftReady] = useState(false);
   const [draftSaved, setDraftSaved] = useState(true);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [stagedImageRemovals, setStagedImageRemovals] = useState<
@@ -631,11 +603,11 @@ export function NotesApp({
     () =>
       Array.from(
         new Set([
-          ...initialTagDirectory.map((tag) => tag.name),
+          ...tagDirectory.map((tag) => tag.name),
           ...visibleAvailableTags,
         ]),
       ).sort((left, right) => left.localeCompare(right)),
-    [initialTagDirectory, visibleAvailableTags],
+    [tagDirectory, visibleAvailableTags],
   );
 
   const setSearch = useCallback(
@@ -955,61 +927,18 @@ export function NotesApp({
     closeActions();
   }, [closeActions, closePreview, viewState.kind]);
 
-  const openDrawer = useCallback(() => {
-    closePreview();
-    closeActions();
-    setForm((current) => {
-      if (
-        editingId ||
-        current.title ||
-        current.content ||
-        current.tags ||
-        current.propertyTags.length > 0
-      ) {
-        return current;
-      }
-      return {
-        ...current,
-        notebookId:
-          activeNotebook && activeNotebook !== UNORGANIZED_NOTEBOOK
-            ? activeNotebook
-            : null,
-      };
-    });
-    setDrawerOpen(true);
-
-    // On touch devices, avoid popping up the keyboard just from opening the drawer.
-    if (window.matchMedia?.("(pointer: fine)").matches) {
-      requestAnimationFrame(() =>
-        titleRef.current?.focus({ preventScroll: true }),
-      );
-    }
-  }, [activeNotebook, closeActions, closePreview, editingId]);
-
-  const openNoteKind = useCallback(
+  /** New notes and tasks open the live editor slide panel. */
+  const openNewNotePanel = useCallback(
     (kind: NoteKind = "note") => {
-      if (kind === "note") {
-        openDrawer();
-        return;
-      }
-
       closePreview();
       closeActions();
-      setEditingId(null);
-      setDraftBaseUpdatedAt(null);
-      setRecoveredDraft(null);
-      setStagedImageRemovals([]);
-      setForm({
-        ...emptyForm,
-        propertyTags: [noteKindTag(kind)],
-        notebookId:
-          activeNotebook && activeNotebook !== UNORGANIZED_NOTEBOOK
-            ? activeNotebook
-            : null,
-      });
-      openDrawer();
+      const params = new URLSearchParams();
+      if (kind !== "note") params.set("kind", kind);
+      if (activeNotebook) params.set("notebook", activeNotebook);
+      const query = params.toString();
+      router.push(`/notes/new${query ? `?${query}` : ""}`);
     },
-    [activeNotebook, closeActions, closePreview, openDrawer],
+    [activeNotebook, closeActions, closePreview, router],
   );
 
   const closeDrawer = useCallback(() => {
@@ -1045,139 +974,8 @@ export function NotesApp({
     [closeDrawer],
   );
 
-  // Restore an in-progress note after a refresh or a panel Edit handoff.
-  const restoreDraft = useCallback(() => {
-    const generation = ++draftRestoreGenerationRef.current;
-    let restored: Draft | null = null;
-
-    try {
-      const raw = localStorage.getItem(NOTES_DRAFT_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<Draft>;
-        if (
-          typeof parsed.title === "string" &&
-          typeof parsed.content === "string" &&
-          typeof parsed.tags === "string"
-        ) {
-          const draftTags = parseTags(parsed.tags);
-          restored = {
-            title: parsed.title,
-            content: parsed.content,
-            tags: draftTags.filter((tag) => !isReservedPropertyTag(tag)).join(", "),
-            propertyTags: Array.isArray(parsed.propertyTags)
-              ? parsed.propertyTags
-                  .filter(
-                    (tag): tag is string =>
-                      typeof tag === "string" && isReservedPropertyTag(tag),
-                  )
-                  .slice(0, 10)
-              : draftTags.filter(isReservedPropertyTag),
-            editingId:
-              typeof parsed.editingId === "string" ? parsed.editingId : null,
-            notebookId:
-              typeof parsed.notebookId === "string" ? parsed.notebookId : null,
-            stagedImageRemovals: parseStagedImageRemovals(
-              parsed.stagedImageRemovals,
-            ),
-            updatedAt:
-              typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
-          };
-        }
-      }
-    } catch {
-      clearDraft();
-    }
-
-    void (async () => {
-      if (generation !== draftRestoreGenerationRef.current) return;
-
-      if (restored) {
-        setForm({
-          title: restored.title,
-          content: restored.content,
-          tags: restored.tags,
-          propertyTags: restored.propertyTags,
-          notebookId: restored.notebookId,
-        });
-        setEditingId(restored.editingId);
-        setStagedImageRemovals(restored.stagedImageRemovals ?? []);
-        setDraftBaseUpdatedAt(restored.updatedAt ?? null);
-        setDrawerOpen(true);
-        setDraftSaved(true);
-        setRecoveredDraft({ kind: "recovered" });
-
-        // Verify the note before letting autosave treat the draft as current.
-        if (restored.editingId) {
-          try {
-            const response = await fetch(`/api/notes/${restored.editingId}`);
-            if (generation !== draftRestoreGenerationRef.current) return;
-            if (response.status === 404) {
-              setEditingId(null);
-              setDraftBaseUpdatedAt(null);
-              setRecoveredDraft({ kind: "deleted" });
-            } else if (response.ok) {
-              const note = await readApiJson(
-                response,
-                noteResponseSchema,
-                "Could not verify the restored note.",
-              );
-              setNotes((current) =>
-                current.some((item) => item.id === note.id)
-                  ? current.map((item) => (item.id === note.id ? note : item))
-                  : [note, ...current],
-              );
-              if (note.updatedAt !== restored.updatedAt) {
-                setRecoveredDraft({ kind: "changed", note });
-              }
-            }
-          } catch {
-            // The draft is still restored; we just cannot verify the source.
-          }
-        }
-      }
-      if (generation === draftRestoreGenerationRef.current) {
-        setDraftReady(true);
-      }
-    })();
-  }, [clearDraft]);
-
-  useEffect(() => {
-    restoreDraft();
-  }, [restoreDraft]);
-
-  // Autosave the active form so drafts survive a refresh.
-  useEffect(() => {
-    if (!draftReady) return;
-
-    const timeout = setTimeout(() => {
-      const hasContent = Boolean(
-        form.title.trim() ||
-          form.content.trim() ||
-          form.tags.trim() ||
-          form.propertyTags.length > 0,
-      );
-
-      try {
-        if (hasContent) {
-          const draft: Draft = {
-            ...form,
-            editingId,
-            updatedAt: draftBaseUpdatedAt,
-            stagedImageRemovals,
-          };
-          localStorage.setItem(NOTES_DRAFT_KEY, JSON.stringify(draft));
-        } else {
-          localStorage.removeItem(NOTES_DRAFT_KEY);
-        }
-      } catch {
-        // Storage can be unavailable in private browsing.
-      }
-
-      setDraftSaved(true);
-    }, 300);
-
-    return () => clearTimeout(timeout);
-  }, [form, editingId, draftReady, draftBaseUpdatedAt, stagedImageRemovals]);
+  // Draft persistence and recovery now belong exclusively to the live editor
+  // panel. The retired drawer stays mounted but never reads or writes drafts.
 
   useEffect(() => {
     return () => {
@@ -1661,17 +1459,43 @@ export function NotesApp({
       markDraftDirty();
       setForm((current) => ({ ...current, ...next }));
       setEditorMode("write");
-      openDrawer();
 
-      requestAnimationFrame(() => {
-        const textarea = contentRef.current;
-        textarea?.focus({ preventScroll: true });
-        textarea?.setSelectionRange(next.content.length, next.content.length);
-      });
+      // Hand the template to the live panel through the same draft storage the
+      // editor already uses for in-progress notes.
+      try {
+        localStorage.setItem(
+          NOTES_DRAFT_KEY,
+          JSON.stringify({
+            ...form,
+            ...next,
+            notebookId: form.notebookId || activeNotebook || null,
+            editingId,
+            kind: resolveNoteKind(form.propertyTags),
+            updatedAt: draftBaseUpdatedAt,
+            stagedImageRemovals,
+          }),
+        );
+      } catch {
+        // The panel can still open; only the prefilled template is skipped.
+      }
+      closePreview();
+      closeActions();
+      router.push("/notes/new");
 
       showToast({ message: `${template.label} template inserted.` });
     },
-    [form, markDraftDirty, openDrawer, showToast],
+    [
+      activeNotebook,
+      closeActions,
+      closePreview,
+      draftBaseUpdatedAt,
+      editingId,
+      form,
+      markDraftDirty,
+      router,
+      showToast,
+      stagedImageRemovals,
+    ],
   );
 
   const applySlashCommand = useCallback(
@@ -1923,24 +1747,11 @@ export function NotesApp({
 
   const startEditing = useCallback(
     (note: Note) => {
-      const split = splitNoteTags(note.tags);
-      draftRestoreGenerationRef.current += 1;
-      setEditingId(note.id);
-      setDraftBaseUpdatedAt(note.updatedAt);
-      setRecoveredDraft(null);
-      setStagedImageRemovals([]);
-      setEditorMode("write");
-      setForm({
-        title: note.title,
-        content: note.content,
-        tags: split.tags.join(", "),
-        propertyTags: split.propertyTags,
-        notebookId: note.notebookId,
-      });
-      setDraftSaved(false);
-      openDrawer();
+      closePreview();
+      closeActions();
+      router.push(`/notes/${note.id}/edit`);
     },
-    [openDrawer],
+    [closeActions, closePreview, router],
   );
 
   const discardDraft = useCallback(() => {
@@ -1970,7 +1781,7 @@ export function NotesApp({
               current.map((note) => (note.id === saved.id ? saved : note)),
               sort,
             )
-          : current,
+          : sortNotes([saved, ...current], sort),
       );
       setAvailableTags((current) =>
         Array.from(new Set([...current, ...visibleTags(saved.tags)])).sort(),
@@ -1991,17 +1802,36 @@ export function NotesApp({
     [discardDraft, editingId],
   );
 
+  // The organization drawer can rename tags or notebooks across many notes,
+  // so reload the current page and adopt its fresh directory in one pass.
+  const handleOrganizationRefresh = useCallback(
+    (event: Event) => {
+      const detail = (event as CustomEvent<OrganizationRefreshDetail>).detail;
+      if (detail?.tags) setTagDirectory(detail.tags);
+      if (detail?.notebooks) setNotebooks(detail.notebooks);
+      void fetchNotesPage();
+    },
+    [fetchNotesPage],
+  );
+
   useEffect(() => {
     window.addEventListener(NOTE_UPDATED_EVENT, handlePanelNoteUpdated);
     window.addEventListener(NOTE_DELETED_EVENT, handlePanelNoteDeleted);
-    window.addEventListener(NOTE_OPEN_DRAFT_EVENT, restoreDraft);
+    window.addEventListener(NOTES_REFRESH_EVENT, handleOrganizationRefresh);
 
     return () => {
       window.removeEventListener(NOTE_UPDATED_EVENT, handlePanelNoteUpdated);
       window.removeEventListener(NOTE_DELETED_EVENT, handlePanelNoteDeleted);
-      window.removeEventListener(NOTE_OPEN_DRAFT_EVENT, restoreDraft);
+      window.removeEventListener(
+        NOTES_REFRESH_EVENT,
+        handleOrganizationRefresh,
+      );
     };
-  }, [handlePanelNoteDeleted, handlePanelNoteUpdated, restoreDraft]);
+  }, [
+    handleOrganizationRefresh,
+    handlePanelNoteDeleted,
+    handlePanelNoteUpdated,
+  ]);
 
   const togglePin = useCallback(
     async (note: Note) => {
@@ -2818,12 +2648,6 @@ export function NotesApp({
         return;
       }
 
-      if (modifier && key === "s") {
-        event.preventDefault();
-        void persistNote();
-        return;
-      }
-
       if (event.key === "Escape" && drawerOpen) {
         event.preventDefault();
         // Closing keeps the draft so collapsing and Escape behave like
@@ -2834,7 +2658,7 @@ export function NotesApp({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [drawerOpen, persistNote, closeDrawer]);
+  }, [drawerOpen, closeDrawer]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -2964,7 +2788,11 @@ export function NotesApp({
           Clear filters
         </Button>
       ) : (
-        <Button type="button" onClick={openDrawer} className="mt-5">
+        <Button
+          type="button"
+          onClick={() => openNewNotePanel()}
+          className="mt-5"
+        >
           <PlusIcon aria-hidden />
           Create your first note
         </Button>
@@ -2996,7 +2824,7 @@ export function NotesApp({
         key={note.id}
         data-task-row=""
         className={cn(
-          "flex flex-col gap-3 rounded-xl border bg-card/70 p-3 sm:flex-row sm:items-center",
+          "flex min-w-0 flex-col gap-3 rounded-xl border bg-card/70 p-3 sm:flex-row sm:items-start",
           completed && "bg-muted/40",
         )}
       >
@@ -3023,24 +2851,26 @@ export function NotesApp({
               className="size-4"
             />
           </label>
-          <div className="min-w-0">
-            <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-start gap-2">
               <NoteImageThumb
                 imageIds={imageIds}
-                title={note.title || "Untitled note"}
+                title={title}
                 alt={getImageAlt(note.content, imageIds[0])}
               />
-              <NoteTitleLink
-                note={note}
-                preview={previewLinkHandlers}
-                className={cn(
-                  "min-w-0 flex-1 line-clamp-2 break-words text-sm font-semibold",
-                  completed &&
-                    "text-muted-foreground line-through decoration-muted-foreground/60",
-                )}
-              >
-                {note.title}
-              </NoteTitleLink>
+              <div className="min-w-0 flex-1">
+                <NoteTitleLink
+                  note={note}
+                  preview={previewLinkHandlers}
+                  className={cn(
+                    "w-fit max-w-[min(28rem,100%)] line-clamp-2 break-words text-sm font-semibold",
+                    completed &&
+                      "text-muted-foreground line-through decoration-muted-foreground/60",
+                  )}
+                >
+                  {note.title}
+                </NoteTitleLink>
+              </div>
             </div>
             {summary ? (
               <TaskPropertyBadges tags={note.tags} className="mt-1.5" max={3} />
@@ -3051,7 +2881,7 @@ export function NotesApp({
             )}
             <NoteTagBadges
               tags={note.tags}
-              max={2}
+              max={3}
               nowrap
               className="mt-1.5"
               badgeClassName="max-w-[7rem]"
@@ -3059,9 +2889,9 @@ export function NotesApp({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+        <div className="grid min-w-0 grid-cols-1 gap-2 sm:flex sm:flex-wrap">
           <Combobox
-            label={`Status for ${note.title || "Untitled note"}`}
+            label={`Status for ${title}`}
             options={STATUS_OPTIONS}
             value={properties.status ?? ""}
             onValueChange={(value) => {
@@ -3077,7 +2907,7 @@ export function NotesApp({
             className={selectClass}
           />
           <Combobox
-            label={`Priority for ${note.title || "Untitled note"}`}
+            label={`Priority for ${title}`}
             options={PRIORITY_OPTIONS}
             value={properties.priority ?? ""}
             onValueChange={(value) =>
@@ -3088,7 +2918,7 @@ export function NotesApp({
             className={selectClass}
           />
           <DateField
-            aria-label={`Due date for ${note.title || "Untitled note"}`}
+            aria-label={`Due date for ${title}`}
             label="Due date"
             value={properties.due?.value.slice(0, 10) ?? ""}
             onChange={(value) =>
@@ -3124,7 +2954,7 @@ export function NotesApp({
         key={note.id}
         data-reminder-row=""
         className={cn(
-          "flex flex-col gap-3 rounded-xl border bg-card/70 p-3 sm:flex-row sm:items-center",
+          "flex min-w-0 flex-col gap-3 rounded-xl border bg-card/70 p-3 sm:flex-row sm:items-start",
           completed && "bg-muted/40",
         )}
       >
@@ -3143,29 +2973,31 @@ export function NotesApp({
               className="size-4"
             />
           </label>
-          <div className="min-w-0">
-            <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-start gap-2">
               <NoteImageThumb
                 imageIds={imageIds}
                 title={title}
                 alt={getImageAlt(note.content, imageIds[0])}
               />
-              <NoteTitleLink
-                note={note}
-                preview={previewLinkHandlers}
-                className={cn(
-                  "min-w-0 flex-1 line-clamp-2 break-words text-sm font-semibold",
-                  completed &&
-                    "text-muted-foreground line-through decoration-muted-foreground/60",
-                )}
-              >
-                {note.title}
-              </NoteTitleLink>
+              <div className="min-w-0 flex-1">
+                <NoteTitleLink
+                  note={note}
+                  preview={previewLinkHandlers}
+                  className={cn(
+                    "w-fit max-w-[min(28rem,100%)] line-clamp-2 break-words text-sm font-semibold",
+                    completed &&
+                      "text-muted-foreground line-through decoration-muted-foreground/60",
+                  )}
+                >
+                  {note.title}
+                </NoteTitleLink>
+              </div>
             </div>
             <TaskPropertyBadges tags={note.tags} className="mt-1.5" max={3} />
             <NoteTagBadges
               tags={note.tags}
-              max={2}
+              max={3}
               nowrap
               className="mt-1.5"
               badgeClassName="max-w-[7rem]"
@@ -3173,7 +3005,7 @@ export function NotesApp({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+        <div className="grid min-w-0 grid-cols-1 gap-2 sm:flex sm:flex-wrap">
           <DateField
             aria-label={`Reminder date for ${title}`}
             label="Reminder date"
@@ -3304,7 +3136,10 @@ export function NotesApp({
         {coverImageId && showCardField("images") ? (
           <div
             data-note-card-cover=""
-            className="relative h-32 w-full shrink-0 overflow-hidden border-b bg-muted"
+            className={cn(
+              "relative w-full shrink-0 overflow-hidden border-b bg-muted",
+              dense ? "h-20" : "h-32",
+            )}
           >
             <Image
               src={imageUrl(coverImageId)}
@@ -3371,7 +3206,12 @@ export function NotesApp({
               ) : null}
             </div>
 
-            <div className="mt-3 flex items-start gap-2.5">
+            <div
+              className={cn(
+                "flex items-start",
+                dense ? "mt-2 gap-2" : "mt-3 gap-2.5",
+              )}
+            >
               <label
                 data-note-card-select=""
                 className="-m-3.5 grid size-11 shrink-0 cursor-pointer place-items-center"
@@ -3389,8 +3229,12 @@ export function NotesApp({
                 <Link
                   data-note-card-title=""
                   href={noteHref}
+                  title={note.title || "Untitled note"}
                   {...previewLinkProps}
-                  className="line-clamp-2 break-words font-sans text-base font-semibold leading-snug tracking-tight hover:text-surface-accent focus-visible:underline"
+                  className={cn(
+                    "break-words font-sans text-base font-semibold leading-snug tracking-tight hover:text-surface-accent focus-visible:underline",
+                    dense ? "line-clamp-1" : "line-clamp-2",
+                  )}
                 >
                   {note.title}
                 </Link>
@@ -3400,13 +3244,16 @@ export function NotesApp({
                     max={2}
                     nowrap
                     omit={showCardField("due") ? undefined : ["due", "remind"]}
-                    className="mt-2"
+                    className={dense ? "mt-1" : "mt-2"}
                   />
                 ) : null}
                 {showCardField("metadata") ? (
                   <div
                     data-note-card-meta=""
-                    className="mt-2 flex min-w-0 items-center gap-1.5 overflow-hidden text-[11px] text-muted-foreground"
+                    className={cn(
+                      "flex min-w-0 items-center gap-1.5 overflow-hidden text-[11px] text-muted-foreground",
+                      dense ? "mt-1" : "mt-2",
+                    )}
                   >
                     <ClockIcon className="size-3.5 shrink-0" aria-hidden />
                     <span className="min-w-0 truncate">
@@ -3436,7 +3283,10 @@ export function NotesApp({
             {showCardField("excerpt") ? (
               <div
                 data-note-card-excerpt=""
-                className="relative mt-3 min-h-6 flex-1 overflow-hidden"
+                className={cn(
+                  "relative min-h-6 flex-1 overflow-hidden",
+                  dense ? "mt-2" : "mt-3",
+                )}
               >
                 {preview ? (
                   <MarkdownPreview
@@ -3462,7 +3312,10 @@ export function NotesApp({
 
             <div
               data-note-card-footer=""
-              className="mt-2.5 flex shrink-0 items-center gap-2 border-t pt-2"
+              className={cn(
+                "flex shrink-0 items-center gap-2 border-t",
+                dense ? "mt-1.5 pt-1.5" : "mt-2.5 pt-2",
+              )}
             >
               <OpenNoteButton
                 noteId={note.id}
@@ -3487,6 +3340,7 @@ export function NotesApp({
   const editorStyle: CSSProperties = {
     bottom: `calc(5rem + var(--safe-bottom) + ${keyboardInset}px)`,
     maxHeight: Math.max(200, viewport.height - 112),
+    display: drawerOpen ? undefined : "none",
   };
   const editorFormStyle: CSSProperties = {
     maxHeight: Math.min(680, Math.max(180, viewport.height - 192)),
@@ -3517,6 +3371,7 @@ export function NotesApp({
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
             <ViewSwitcher userId={user.id} />
+            <ReminderNotifications userId={user.id} notes={notes} />
             <AppearanceControls />
             <Separator orientation="vertical" className="hidden h-5 sm:block" />
             <NotesActionsMenu
@@ -3757,15 +3612,11 @@ export function NotesApp({
 
             {loading && notes.length === 0 ? (
               <div
-                className="grid grid-cols-1 gap-4 min-[520px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4"
-                aria-hidden
+                role="status"
+                aria-live="polite"
+                className="py-16 text-center text-sm text-muted-foreground"
               >
-                {[0, 1, 2, 3].map((item) => (
-                  <div
-                    key={item}
-                    className="surface-shadow h-52 animate-pulse rounded-2xl border bg-card/60"
-                  />
-                ))}
+                Your Notes are loading, just a moment please
               </div>
             ) : viewState.kind === "tasks" ? (
               taskGroups.length === 0 ? (
@@ -3779,7 +3630,7 @@ export function NotesApp({
                         key={group.id}
                         role="group"
                         aria-labelledby={headingId}
-                        className="rounded-2xl border bg-card/40 p-4"
+                        className="min-w-0 rounded-2xl border bg-card/40 p-4"
                       >
                         <div className="mb-3 flex items-center gap-2">
                           <h2
@@ -3792,7 +3643,7 @@ export function NotesApp({
                             {group.notes.length}
                           </span>
                         </div>
-                        <ul className="grid gap-2">
+                        <ul className="grid min-w-0 gap-2">
                           {group.notes.map(renderTaskRow)}
                         </ul>
                       </section>
@@ -3816,7 +3667,7 @@ export function NotesApp({
                         key={group.id}
                         role="group"
                         aria-labelledby={headingId}
-                        className="rounded-2xl border bg-card/40 p-4"
+                        className="min-w-0 rounded-2xl border bg-card/40 p-4"
                       >
                         <div className="mb-3 flex items-center gap-2">
                           <h2
@@ -3829,7 +3680,7 @@ export function NotesApp({
                             {group.notes.length}
                           </span>
                         </div>
-                        <ul className="grid gap-2">
+                        <ul className="grid min-w-0 gap-2">
                           {group.notes.map(renderReminderRow)}
                         </ul>
                       </section>
@@ -3999,7 +3850,7 @@ export function NotesApp({
           setPaletteOpen(false);
           paletteReturnFocusRef.current = null;
         }}
-        onNewNote={openNoteKind}
+        onNewNote={openNewNotePanel}
         onSaveNote={() => void persistNote()}
         onApplyTemplate={applyTemplate}
         onTogglePinnedFilter={() => setPinnedOnly((current) => !current)}
@@ -4015,7 +3866,13 @@ export function NotesApp({
           setActiveNotebook(notebookId);
         }}
         onOpenNote={startEditing}
-        onNavigate={(href) => router.push(href)}
+        onNavigate={(href) => {
+          if (href.startsWith("/notes/")) {
+            window.location.assign(href);
+            return;
+          }
+          router.push(href);
+        }}
         returnFocusRef={paletteReturnFocusRef}
       />
 
@@ -4079,15 +3936,10 @@ export function NotesApp({
 
         <section
           ref={editorRef}
-          id="note-drawer"
-          role="dialog"
-          aria-modal={drawerOpen ? true : undefined}
-          aria-label="Note editor"
           tabIndex={-1}
           aria-hidden={!drawerOpen}
           inert={!drawerOpen}
-          data-note-editor=""
-          data-state={drawerOpen ? "open" : "closed"}
+          data-retired-note-editor=""
           className={cn(
             "note-editor surface-shadow font-sans pointer-events-auto fixed inset-x-3 z-50 mx-auto w-auto max-w-6xl overflow-hidden rounded-2xl border border-border/80 bg-card/95 shadow-2xl backdrop-blur-xl transition duration-200 ease-out motion-reduce:transition-none md:inset-x-auto md:left-1/2 md:right-auto md:w-[min(56rem,calc(100vw-4rem))] md:-translate-x-1/2",
             drawerOpen
@@ -4716,26 +4568,13 @@ export function NotesApp({
         <Button
           ref={drawerToggleRef}
           type="button"
-          aria-expanded={drawerOpen}
-          aria-controls="note-drawer"
-          onClick={() => (drawerOpen ? closeDrawer() : openDrawer())}
+          aria-label="New note"
+          onClick={() => openNewNotePanel()}
           className="pointer-events-auto h-11 gap-2.5 rounded-full bg-surface-accent px-6 text-[15px] text-surface-accent-foreground shadow-lg transition-transform hover:bg-surface-accent/90 active:scale-[0.98] motion-reduce:transition-none"
         >
-          {drawerOpen ? (
-            <ChevronDownIcon className="size-5" aria-hidden />
-          ) : editingId || formHasContent ? (
-            <PencilIcon className="size-5" aria-hidden />
-          ) : (
-            <PlusIcon className="size-5" aria-hidden />
-          )}
-          {drawerOpen
-            ? "Close editor"
-            : editingId || formHasContent
-              ? "Continue note"
-              : "New note"}
-          {!drawerOpen && (
-            <ChevronUpIcon className="size-5 opacity-60" aria-hidden />
-          )}
+          <PlusIcon className="size-5" aria-hidden />
+          New note
+          <ChevronUpIcon className="size-5 opacity-60" aria-hidden />
         </Button>
       </div>
     </main>

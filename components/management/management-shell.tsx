@@ -1,12 +1,13 @@
 "use client";
 
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeftIcon, BookOpenIcon, TagsIcon } from "lucide-react";
 
 import { ViewSwitcher } from "@/components/view-switcher";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { followWorkspaceLink } from "@/lib/workspace-navigation";
 
 type ManagementShellProps = {
   active: "tags" | "notebooks";
@@ -83,6 +84,9 @@ export function ManagementShell({
               <Link
                 href={link.href}
                 aria-current={current ? "page" : undefined}
+                onClick={(event: MouseEvent<HTMLAnchorElement>) =>
+                  followWorkspaceLink(event, link.href)
+                }
               >
                 <Icon aria-hidden />
                 {link.label}

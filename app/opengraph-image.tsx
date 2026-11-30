@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { ImageResponse } from "next/og";
 
 export const runtime = "nodejs";
-export const alt = "Notes — a calm place for your thoughts";
+export const alt = "Notepost — a calm place for your thoughts";
 export const size = {
   width: 1200,
   height: 630,
@@ -69,7 +69,7 @@ export default function Image() {
 
           <div style={{ display: "flex", flexDirection: "column" }}>
             <div style={{ display: "flex", fontSize: 92, fontWeight: 700, letterSpacing: -4 }}>
-              Notes<span style={{ color: "#0d9488" }}>.</span>
+              Notepost<span style={{ color: "#0d9488" }}>.</span>
             </div>
             <div
               style={{

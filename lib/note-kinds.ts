@@ -16,6 +16,9 @@ export const NOTE_PROPERTY_KEYS = [
   "recur",
   "completed",
   "snooze",
+  "skip",
+  "move",
+  "snoozed",
 ] as const;
 
 export type NotePropertyKey = (typeof NOTE_PROPERTY_KEYS)[number];
@@ -61,8 +64,20 @@ export const NOTE_KIND_PROPERTY_KEYS: Record<
     "recur",
     "completed",
     "snooze",
+    "skip",
+    "move",
+    "snoozed",
   ],
-  reminder: ["type", "remind", "recur", "completed", "snooze"],
+  reminder: [
+    "type",
+    "remind",
+    "recur",
+    "completed",
+    "snooze",
+    "skip",
+    "move",
+    "snoozed",
+  ],
 };
 
 /** Later entries win when legacy notes carry more than one `type/*` tag. */

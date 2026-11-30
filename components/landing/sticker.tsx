@@ -49,7 +49,7 @@ export function Sticker({
       <div className="relative flex items-center gap-1.5 rounded-lg border bg-card/85 px-2.5 py-1.5 text-xs font-medium shadow-md backdrop-blur">
         <span
           aria-hidden
-          className="absolute -top-2 left-1/2 h-3 w-8 -translate-x-1/2 -rotate-2 rounded-[2px] bg-amber-200/70 dark:bg-amber-300/25"
+          className="absolute -top-2 left-1/2 h-3 w-8 -translate-x-1/2 -rotate-2 rounded-[2px] bg-warning/40 dark:bg-warning/25"
         />
         <span className={cn("inline-flex [&_svg]:size-3.5 [&_svg]:shrink-0", color)}>
           {icon}

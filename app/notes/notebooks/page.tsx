@@ -1,10 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
-import { getNotebooks } from "@/lib/notebook-query";
 import { getCurrentUser } from "@/lib/session";
-
-import { NotebooksApp } from "./notebooks-app";
 
 export const metadata: Metadata = {
   title: "Manage notebooks",
@@ -15,17 +12,10 @@ export const metadata: Metadata = {
   },
 };
 
+/** Legacy bookmark: notebook upkeep now lives in the shared workspace drawer. */
 export default async function NotebooksPage() {
   const user = await getCurrentUser();
+  if (!user) redirect("/login");
 
-  if (!user) {
-    redirect("/login");
-  }
-
-  return (
-    <NotebooksApp
-      user={{ id: user.id, email: user.email }}
-      initialNotebooks={await getNotebooks(user.id)}
-    />
-  );
+  redirect("/notes?organize=notebooks");
 }

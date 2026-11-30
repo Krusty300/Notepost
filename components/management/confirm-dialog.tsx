@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, type ReactNode } from "react";
-import { LoaderCircleIcon } from "lucide-react";
+import { LoaderCircleIcon, Trash2Icon, XIcon } from "lucide-react";
 
 import { ManagementDialog } from "@/components/management/management-dialog";
 import { Button } from "@/components/ui/button";
@@ -43,23 +43,28 @@ export function ConfirmDialog({
           <Button
             ref={cancelRef}
             type="button"
+            size="sm"
             variant="outline"
             disabled={busy}
             onClick={onCancel}
-            className="min-h-11"
+            className="min-h-11 md:min-h-0"
           >
+            <XIcon aria-hidden />
             Cancel
           </Button>
           <Button
             type="button"
-            variant="destructive"
+            size="sm"
+            variant="ghost"
             disabled={busy}
             onClick={onConfirm}
-            className="min-h-11"
+            className="min-h-11 text-destructive hover:bg-destructive/10 hover:text-destructive md:min-h-0"
           >
             {busy ? (
               <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
-            ) : null}
+            ) : (
+              <Trash2Icon aria-hidden />
+            )}
             {busy ? "Working..." : confirmLabel}
           </Button>
         </div>

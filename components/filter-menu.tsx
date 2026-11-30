@@ -17,6 +17,7 @@ import {
   TagsIcon,
 } from "lucide-react";
 
+import { useOrganizationUI } from "@/components/organization/organization-provider";
 import { Button } from "@/components/ui/button";
 import { ScrollSlider } from "@/components/ui/scroll-slider";
 import { OVERLAY_SELECTOR } from "@/lib/overlay-guards";
@@ -109,6 +110,7 @@ export function FilterMenu({
   onClearTags,
   onClearAll,
 }: FilterMenuProps) {
+  const { open: openOrganization } = useOrganizationUI();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -260,6 +262,18 @@ export function FilterMenu({
                     onClick={() => onSelectNotebook(notebook.id)}
                   />
                 ))}
+                <button
+                  type="button"
+                  aria-label="Manage notebooks"
+                  onClick={() => {
+                    close();
+                    openOrganization("notebooks");
+                  }}
+                  className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+                >
+                  <BookOpenIcon className="size-4 shrink-0" aria-hidden />
+                  Manage notebooks
+                </button>
               </FilterSection>
 
               <FilterSection title="Tags" bordered>
@@ -280,6 +294,18 @@ export function FilterMenu({
                     onClick={() => onToggleTag(tag)}
                   />
                 ))}
+                <button
+                  type="button"
+                  aria-label="Manage tags"
+                  onClick={() => {
+                    close();
+                    openOrganization("tags");
+                  }}
+                  className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+                >
+                  <TagsIcon className="size-4 shrink-0" aria-hidden />
+                  Manage tags
+                </button>
               </FilterSection>
             </ScrollSlider>,
             document.body,

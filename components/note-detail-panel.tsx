@@ -40,6 +40,10 @@ export function useNoteDetailPanelClose() {
 type NoteDetailPanelProps = {
   children: ReactNode;
   label?: string;
+  /** Lets live editors flush a pending save before the route closes. */
+  onBeforeClose?: () => void | Promise<void>;
+  /** Editors own their scroll regions so two columns can scroll separately. */
+  scroll?: boolean;
 };
 
 /**
@@ -50,19 +54,30 @@ type NoteDetailPanelProps = {
 export function NoteDetailPanel({
   children,
   label = "Note detail",
+  onBeforeClose,
+  scroll = true,
 }: NoteDetailPanelProps) {
   const router = useRouter();
   const panelRef = useRef<HTMLElement>(null);
+  const closingRef = useRef(false);
   const mounted = useClientReady();
   const viewport = useVisualViewport();
 
   const close = useCallback(() => {
-    if (window.history.length > 1) {
-      router.back();
-      return;
-    }
-    router.push("/notes");
-  }, [router]);
+    if (closingRef.current) return;
+    closingRef.current = true;
+    void (async () => {
+      try {
+        await onBeforeClose?.();
+      } finally {
+        if (window.history.length > 1) {
+          router.back();
+        } else {
+          router.push("/notes");
+        }
+      }
+    })();
+  }, [onBeforeClose, router]);
 
   useBodyScrollLock(mounted);
   useFocusTrap({
@@ -111,18 +126,27 @@ export function NoteDetailPanel({
           tabIndex={-1}
           data-note-detail-panel=""
           className={[
-            "note-panel-enter absolute inset-y-0 right-0 flex w-full max-w-[680px] flex-col overflow-hidden",
+            "note-panel-enter absolute inset-y-0 right-0 flex w-full max-w-[min(56rem,calc(100vw-1.5rem))] flex-col overflow-hidden",
             "border-l border-border bg-card/95 text-card-foreground backdrop-blur-md surface-shadow",
             "pt-[var(--safe-top)] pb-[var(--safe-bottom)] pr-[var(--safe-right)]",
             "focus:outline-none sm:inset-y-3 sm:right-3 sm:rounded-2xl sm:border",
           ].join(" ")}
         >
-          <ScrollSlider
-            data-note-detail-panel-scroll=""
-            className="min-h-0 flex-1 overscroll-contain"
-          >
-            {children}
-          </ScrollSlider>
+          {scroll ? (
+            <ScrollSlider
+              data-note-detail-panel-scroll=""
+              className="min-h-0 flex-1 overscroll-contain"
+            >
+              {children}
+            </ScrollSlider>
+          ) : (
+            <div
+              data-note-detail-panel-scroll=""
+              className="min-h-0 flex-1 overflow-hidden"
+            >
+              {children}
+            </div>
+          )}
         </aside>
       </NoteDetailPanelCloseContext.Provider>
     </div>,

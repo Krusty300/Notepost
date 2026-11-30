@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
+import { OrganizationProvider } from "@/components/organization/organization-provider";
 import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
 
@@ -11,7 +12,7 @@ const bricolage = localFont({
 });
 
 const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
-const siteTitle = "Notes — a calm place for your thoughts";
+const siteTitle = "Notepost — a calm place for your thoughts";
 const siteDescription =
   "A small, fast place to write, pin, tag, and search your notes.";
 
@@ -19,15 +20,15 @@ export const metadata: Metadata = {
   metadataBase: new URL(appUrl),
   title: {
     default: siteTitle,
-    template: "%s · Notes",
+    template: "%s · Notepost",
   },
   description: siteDescription,
-  applicationName: "Notes",
+  applicationName: "Notepost",
   openGraph: {
     type: "website",
     locale: "en_US",
     url: "/",
-    siteName: "Notes",
+    siteName: "Notepost",
     title: siteTitle,
     description: siteDescription,
   },
@@ -78,7 +79,7 @@ export default function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          {children}
+          <OrganizationProvider>{children}</OrganizationProvider>
         </ThemeProvider>
       </body>
     </html>

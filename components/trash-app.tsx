@@ -238,10 +238,7 @@ export function TrashApp({ userId, notes: initialNotes }: TrashAppProps) {
                           disabled={busy || emptying}
                         >
                           {busy ? (
-                            <LoaderCircleIcon
-                              className="size-4 animate-spin"
-                              aria-hidden
-                            />
+                            <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
                           ) : (
                             <RotateCcwIcon aria-hidden />
                           )}

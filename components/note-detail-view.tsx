@@ -42,6 +42,7 @@ import { type TaskPropertyField } from "@/components/task-form-popover";
 import { TaskPropertyBadges } from "@/components/task-property-badges";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DateTimeField } from "@/components/ui/date-time-field";
 import { ScrollSlider } from "@/components/ui/scroll-slider";
 import { noteResponseSchema, readApiError, readApiJson } from "@/lib/api-response";
 import { noteCalendarEvent } from "@/lib/calendar";
@@ -61,7 +62,6 @@ import {
 import {
   dispatchNoteDeleted,
   dispatchNoteUpdated,
-  dispatchOpenDraft,
 } from "@/lib/note-events";
 import {
   buildNoteArchive,
@@ -74,24 +74,34 @@ import {
   noteToMarkdown,
 } from "@/lib/notes-files";
 import {
-  NOTES_DRAFT_KEY,
+
   countWords,
   formatExactDate,
   formatRelativeDate,
+  NOTES_DRAFT_KEY,
   type Note,
   type NoteRevision,
   type Notebook,
 } from "@/lib/notes-shared";
 import {
+  advanceRecurrence,
+  formatTemporalLabel,
   isNoteComplete,
-  isReservedPropertyTag,
   localDateTimeValue,
-  NOTE_KIND_LABELS,
   readNoteProperties,
+  snoozeLabel,
   visibleTags,
   writeKindPropertyTags,
   writePropertyTags,
+  type NotePropertyPatch,
+  type SnoozeDuration,
 } from "@/lib/note-properties";
+import {
+  moveOccurrence,
+  nextOccurrence,
+  skipOccurrence,
+  snoozeWithHistory,
+} from "@/lib/reminder-scheduling";
 import { buildNoteToc, type NoteTocItem } from "@/lib/note-toc";
 import {
   extractImageIds,
@@ -126,6 +136,14 @@ type NotePatch = Partial<
 
 type DetailTool = "toc" | "find" | null;
 
+type TaskStatsView = {
+  total: number;
+  currentStreak: number;
+  longestStreak: number;
+  completionsThisWeek: number;
+  lastCompletedAt: string | null;
+};
+
 const REFERENCE_REASON_LABELS: Record<NoteDetailReference["reason"], string> = {
   notebook: "Same notebook",
   tag: "Shared tag",
@@ -158,31 +176,6 @@ function notePreviewElement() {
 
 function htmlFileName(title: string) {
   return `${markdownFileName(title, new Set()).replace(/\.md$/, "")}.html`;
-}
-
-function writeNoteDraft(note: {
-  id: string;
-  title: string;
-  content: string;
-  tags: string[];
-  notebookId: string | null;
-  updatedAt: string;
-}) {
-  localStorage.setItem(
-    NOTES_DRAFT_KEY,
-    JSON.stringify({
-      title: note.title,
-      content: note.content,
-      tags: visibleTags(note.tags).join(", "),
-      propertyTags: writePropertyTags(
-        note.tags.filter(isReservedPropertyTag),
-        {},
-      ),
-      notebookId: note.notebookId,
-      editingId: note.id,
-      updatedAt: note.updatedAt,
-    }),
-  );
 }
 
 /** Force a document navigation so full-page reading links bypass the panel interceptor. */
@@ -279,6 +272,8 @@ export function NoteDetailView({
     content: string;
     noteId: string;
   } | null>(null);
+  const [taskStats, setTaskStats] = useState<TaskStatsView | null>(null);
+  const [moveTarget, setMoveTarget] = useState<string | null>(null);
   const [readingProgress, setReadingProgress] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -438,7 +433,6 @@ export function NoteDetailView({
     () => readNoteProperties(current.tags),
     [current.tags],
   );
-  const kindLabel = NOTE_KIND_LABELS[properties.kind];
   const editableKind = properties.kind === "note" ? null : properties.kind;
   const toc = useMemo(() => buildNoteToc(current.content), [current.content]);
   const hasPageRail = imageIds.length > 0 || toc.length > 0;
@@ -452,6 +446,32 @@ export function NoteDetailView({
     () => noteCalendarEvent(current, properties),
     [current, properties],
   );
+  const upcoming = nextOccurrence(properties);
+  const resolvedMoveTarget = moveTarget ?? upcoming?.value ?? localDateTimeValue();
+
+  const statsEligible = properties.kind !== "note" && Boolean(properties.recurrence);
+
+  useEffect(() => {
+    if (!statsEligible) return;
+    let cancelled = false;
+    void fetch(`/api/notes/${current.id}/task-stats`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: TaskStatsView | null) => {
+        if (!cancelled) setTaskStats(data);
+      })
+      .catch(() => {
+        if (!cancelled) setTaskStats(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    current.id,
+    properties.completedAt,
+    properties.kind,
+    properties.recurrence,
+    statsEligible,
+  ]);
 
   function scrollBehavior() {
     return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
@@ -730,14 +750,50 @@ export function NoteDetailView({
   }
 
   function markDone() {
-    quickPropertyPatch({
+    const patch: NotePropertyPatch = {
       status: "done",
       completedAt: localDateTimeValue(),
+    };
+    if (properties.recurrence) {
+      const next = advanceRecurrence(properties);
+      if (next) {
+        patch.remindAt = next;
+        patch.snooze = null;
+      }
+    }
+    quickPropertyPatch(patch);
+  }
+
+  function applySnooze(duration: SnoozeDuration) {
+    updateProperties({
+      tags: snoozeWithHistory(currentRef.current.tags, duration),
     });
   }
 
   function snoozeOneDay() {
-    quickPropertyPatch({ snooze: "1d" });
+    applySnooze("1d");
+  }
+
+  function skipNextOccurrence() {
+    if (!upcoming) return;
+    updateProperties({
+      tags: skipOccurrence(currentRef.current.tags, upcoming.value),
+    });
+    setMoveTarget(null);
+  }
+
+  function moveNextOccurrence() {
+    if (!upcoming || !resolvedMoveTarget || resolvedMoveTarget === upcoming.value) {
+      return;
+    }
+    updateProperties({
+      tags: moveOccurrence(
+        currentRef.current.tags,
+        upcoming.value,
+        resolvedMoveTarget,
+      ),
+    });
+    setMoveTarget(null);
   }
 
   function addToCalendar() {
@@ -785,39 +841,30 @@ export function NoteDetailView({
     [busy, propertiesBusy, toggleChecklist],
   );
 
-  function openDraft() {
-    if (isPanel) {
-      closePanel();
-      // NotesApp stays mounted behind the panel, so it needs an explicit hint
-      // to restore the draft that used to be recovered on a fresh /notes load.
-      dispatchOpenDraft();
-      return;
-    }
-
-    router.push("/notes");
-  }
-
   function editNote() {
-    try {
-      writeNoteDraft(current);
-    } catch {
-      // The note still opens in the editor; only the draft handoff is skipped.
-    }
-    openDraft();
+    router.push(`/notes/${current.id}/edit`);
   }
 
   function restoreRevisionToDraft(revision: NoteRevision) {
+    // The live editor owns draft persistence. Seed it with the selected
+    // version so the panel opens in review mode without saving it yet.
     try {
-      writeNoteDraft({
-        ...current,
-        title: revision.title,
-        content: revision.content,
-        tags: revision.tags,
-      });
+      localStorage.setItem(
+        NOTES_DRAFT_KEY,
+        JSON.stringify({
+          title: revision.title,
+          content: revision.content,
+          tags: [...revision.tags].join(", "),
+          notebookId: current.notebookId,
+          editingId: current.id,
+          updatedAt: current.updatedAt,
+          stagedImageRemovals: [],
+        }),
+      );
     } catch {
-      // The editor still opens; only the draft handoff is skipped.
+      // The editor still opens; only the prefilled revision is skipped.
     }
-    openDraft();
+    router.push(`/notes/${current.id}/edit`);
   }
 
   async function copyMarkdown() {
@@ -1494,6 +1541,112 @@ export function NoteDetailView({
           </div>
         )}
 
+        {!isReader && statsEligible && taskStats && (
+          <div
+            data-task-stats=""
+            className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground"
+          >
+            <span className="font-medium text-foreground">
+              Current streak: {taskStats.currentStreak} day
+              {taskStats.currentStreak === 1 ? "" : "s"}
+            </span>
+            <span>Longest: {taskStats.longestStreak}</span>
+            <span>This week: {taskStats.completionsThisWeek}</span>
+            <span>Completed: {taskStats.total}</span>
+            {taskStats.lastCompletedAt && (
+              <span>Last: {formatRelativeDate(taskStats.lastCompletedAt)}</span>
+            )}
+          </div>
+        )}
+
+        {!isReader && properties.snoozeHistory.length > 0 && (
+          <div
+            data-snooze-history=""
+            className="mt-3 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground"
+          >
+            <p className="font-medium text-foreground">Snooze history</p>
+            <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+              {properties.snoozeHistory.map((entry, index) => (
+                <li key={`${entry.at}-${index}`}>
+                  {snoozeLabel(entry.duration)} · {formatTemporalLabel(entry.at)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {!isReader && properties.recurrence && upcoming && (
+          <div
+            data-recurrence-exceptions=""
+            className="mt-3 grid gap-3 rounded-lg border border-border bg-muted/30 p-3"
+          >
+            <div>
+              <p className="text-xs font-medium text-foreground">
+                Next occurrence: {formatTemporalLabel(upcoming.value)}
+              </p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Skip or move only this occurrence; the repeat rule stays unchanged.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy || propertiesBusy}
+                data-detail-skip-occurrence=""
+                onClick={skipNextOccurrence}
+              >
+                Skip this occurrence
+              </Button>
+              {(properties.skippedOccurrences.length > 0 ||
+                properties.movedOccurrences.length > 0) && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy || propertiesBusy}
+                  data-detail-clear-exceptions=""
+                  onClick={() =>
+                    updateProperties({
+                      tags: writeKindPropertyTags(currentRef.current.tags, {
+                        skipOccurrences: [],
+                        moveOccurrences: [],
+                      }),
+                    })
+                  }
+                >
+                  Clear exceptions
+                </Button>
+              )}
+            </div>
+            <div className="max-w-xs">
+              <DateTimeField
+                label="Move next occurrence"
+                id="detail-move-occurrence"
+                value={resolvedMoveTarget}
+                disabled={busy || propertiesBusy}
+                onChange={setMoveTarget}
+              />
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="justify-self-start"
+              disabled={
+                busy ||
+                propertiesBusy ||
+                resolvedMoveTarget === upcoming.value
+              }
+              data-detail-move-occurrence=""
+              onClick={moveNextOccurrence}
+            >
+              Move this occurrence
+            </Button>
+          </div>
+        )}
+
         <h1
           className={cn(
             "break-words font-sans font-bold tracking-tight",
@@ -1596,9 +1749,6 @@ export function NoteDetailView({
       >
         <header className="sticky top-0 z-10 mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-border/70 bg-card/95 px-1 pb-3 backdrop-blur-sm">
           <div className="min-w-0">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-              {kindLabel}
-            </p>
             <p className="truncate text-sm font-semibold">
               {current.title || "Untitled note"}
             </p>

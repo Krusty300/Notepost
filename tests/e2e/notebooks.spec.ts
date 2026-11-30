@@ -368,18 +368,18 @@ test("streaming import recreates a notebook named only in a note", async ({
   }
 });
 
-test("notebooks page supports keyboard create, rename, and delete", async ({
+test("notebooks drawer supports keyboard create, rename, and delete", async ({
   page,
 }) => {
   const stamp = String(Date.now());
   await page.goto("/notes");
-  await waitForNotesGrid(page);
+  await expect(page.getByRole("heading", { name: "My Notes" })).toBeVisible();
 
   const menu = await openNotesMenu(page);
-  const link = menu.getByRole("link", { name: "Manage notebooks" });
-  await link.focus();
+  const trigger = menu.getByRole("button", { name: "Manage notebooks" });
+  await trigger.focus();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/notes\/notebooks$/);
+  await expect(page).toHaveURL(/\/notes\?organize=notebooks$/);
   await expect(
     page.getByRole("heading", { name: "Manage notebooks" }),
   ).toBeVisible();
@@ -514,8 +514,9 @@ test("notebook filters, editor assignment, and bulk moves work from the UI", asy
     page.getByRole("combobox", { name: "Notebook", exact: true }),
     notebook.name,
   );
-  await page.getByRole("button", { name: "Add note" }).click();
-
+  await page
+    .getByRole("button", { name: /^(Add note|Save changes)$/ })
+    .click();
   let editorNote: CreatedNote | undefined;
   await expect
     .poll(async () => {
@@ -530,6 +531,8 @@ test("notebook filters, editor assignment, and bulk moves work from the UI", asy
     })
     .toBe(true);
   expect(editorNote?.notebookId).toBe(notebook.id);
+  // Explicit Save closes the live panel; no separate close click is needed.
+  await expect(page.getByRole("dialog", { name: "Note editor" })).toHaveCount(0);
 
   const finalFilterMenu = await openFilterMenu(page);
   await finalFilterMenu.getByRole("button", { name: "All notebooks" }).click();

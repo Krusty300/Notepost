@@ -5,7 +5,7 @@ export const metadata: Metadata = {
   title: "Sign in",
   description: "Sign in to open your private notes workspace.",
   openGraph: {
-    title: "Sign in · Notes",
+    title: "Sign in · Notepost",
     description: "Sign in to open your private notes workspace.",
     url: "/login",
     type: "website",

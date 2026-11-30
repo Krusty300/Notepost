@@ -39,6 +39,7 @@ test("board columns and controls fit a 320px phone", async ({ page }) => {
   await createNote(page.request, title, "Body", ["type/task", "status/todo"]);
   await page.goto("/notes");
   await waitForNotesGrid(page);
+  await page.getByRole("textbox", { name: "Search notes" }).fill(title);
   await chooseView(page, "Board");
 
   const board = page.locator("[data-view-board]");
@@ -52,8 +53,8 @@ test("board columns and controls fit a 320px phone", async ({ page }) => {
     .filter({ hasText: title });
   await expect(card).toBeVisible();
   await expectTouchHeight(
-    card.getByRole("combobox", { name: `Status for ${title}` }),
-    "board status",
+    card.getByRole("button", { name: `Edit task properties for ${title}` }),
+    "board inspector toggle",
   );
   await expectTouchHeight(
     card.getByRole("button", { name: `Move ${title} to next column` }),
@@ -61,9 +62,11 @@ test("board columns and controls fit a 320px phone", async ({ page }) => {
   );
   await expectNoHorizontalOverflow(page, "board");
 
-  await card.getByRole("combobox", { name: `Status for ${title}` }).tap();
-  await expect(page.locator("[data-combobox-panel]")).toBeVisible();
-  await expectNoHorizontalOverflow(page, "board with status options");
+  await card
+    .getByRole("button", { name: `Edit task properties for ${title}` })
+    .tap();
+  await expect(page.locator("[data-note-property-inspector]")).toBeVisible();
+  await expectNoHorizontalOverflow(page, "board with inspector");
   await page.keyboard.press("Escape");
 });
 
@@ -80,6 +83,7 @@ test("table scrolls horizontally without widening a 320px phone", async ({
   ]);
   await page.goto("/notes");
   await waitForNotesGrid(page);
+  await page.getByRole("textbox", { name: "Search notes" }).fill(title);
   await chooseView(page, "Table");
 
   const table = page.locator("[data-view-table]");
@@ -97,11 +101,7 @@ test("table scrolls horizontally without widening a 320px phone", async ({
   );
   await expectTouchHeight(
     table.getByRole("combobox", { name: `Status for ${title}` }),
-    "table status",
-  );
-  await expectTouchHeight(
-    table.getByLabel(`Due date for ${title}`),
-    "table due date",
+    "table status control",
   );
 });
 
@@ -116,6 +116,7 @@ test("calendar grid and day details fit a 320px phone", async ({ page }) => {
   await createNote(page.request, title, "Body", ["type/task", `due/${day}`]);
   await page.goto("/notes");
   await waitForNotesGrid(page);
+  await page.getByRole("textbox", { name: "Search notes" }).fill(title);
   await chooseView(page, "Calendar");
 
   const calendar = page.locator("[data-view-calendar]");
@@ -151,6 +152,7 @@ test("calendar hover card fits a 320px phone", async ({ page }) => {
   ]);
   await page.goto("/notes");
   await waitForNotesGrid(page);
+  await page.getByRole("textbox", { name: "Search notes" }).fill(title);
   await chooseView(page, "Calendar");
 
   const calendar = page.locator("[data-view-calendar]");

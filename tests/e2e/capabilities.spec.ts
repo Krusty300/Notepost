@@ -19,7 +19,7 @@ async function getNote(request: APIRequestContext, id: string) {
   return (await response.json()) as TaggedNote;
 }
 
-test("tags page renames and merges tags with revision snapshots", async ({
+test("organize drawer renames and merges tags with revision snapshots", async ({
   page,
 }) => {
   const stamp = String(Date.now());
@@ -56,8 +56,8 @@ test("tags page renames and merges tags with revision snapshots", async ({
   await waitForNotesGrid(page);
 
   const menu = await openNotesMenu(page);
-  await menu.getByRole("link", { name: "Manage tags" }).click();
-  await expect(page).toHaveURL(/\/notes\/tags$/);
+  await menu.getByRole("button", { name: "Manage tags" }).click();
+  await expect(page).toHaveURL(/\/notes\?organize=tags$/);
   await expect(page.getByRole("heading", { name: "Manage tags" })).toBeVisible();
 
   await page.getByRole("button", { name: `Edit tag ${source}` }).click();
@@ -123,9 +123,52 @@ test("tags page renames and merges tags with revision snapshots", async ({
     .toBe(true);
 });
 
+test("tag color picker works in the create and edit forms", async ({ page }) => {
+  const name = `color-${Date.now()}`;
+  await page.goto("/notes");
+  await waitForNotesGrid(page);
+
+  const menu = await openNotesMenu(page);
+  await menu.getByRole("button", { name: "Manage tags" }).click();
+  const drawer = page.getByRole("dialog", { name: "Organize notes" });
+
+  await drawer.getByRole("button", { name: "New tag" }).click();
+  const createDialog = page.getByRole("dialog", { name: "New tag" });
+  await expect(createDialog).toBeVisible();
+
+  const createPicker = createDialog.getByRole("radiogroup", { name: "Color" });
+  await expect(createPicker.getByRole("radio", { name: "No color" })).toBeChecked();
+  await createPicker.getByRole("radio", { name: "Amber" }).check();
+  await expect(createPicker.getByRole("radio", { name: "Amber" })).toBeChecked();
+
+  await createDialog.getByLabel("Tag name").fill(name);
+  await createDialog.getByRole("button", { name: "Create tag" }).click();
+  await expect(createDialog).toHaveCount(0);
+
+  const editTrigger = drawer.getByRole("button", { name: `Edit tag ${name}` });
+  await expect(editTrigger).toBeVisible();
+  await editTrigger.click();
+
+  const editDialog = page.getByRole("dialog", { name: "Edit tag" });
+  await expect(editDialog.getByRole("radio", { name: "Amber" })).toBeChecked();
+  await editDialog.getByRole("radio", { name: "Rose" }).check();
+  await editDialog.getByRole("button", { name: "Save tag" }).click();
+  await expect(editDialog).toHaveCount(0);
+
+  await editTrigger.click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Edit tag" })
+      .getByRole("radio", { name: "Rose" }),
+  ).toBeChecked();
+  await page.keyboard.press("Escape");
+});
+
 test("command palette opens from the keyboard and supports arrow navigation", async ({
   page,
 }) => {
+  await createNote(page.request, `Palette navigation ${Date.now()}`, "Body");
+
   await page.goto("/notes");
   await waitForNotesGrid(page);
 
@@ -176,6 +219,59 @@ test("command palette searches notes and opens the selected note", async ({
   await expect(editor.getByLabel("Title")).toHaveValue(title);
 });
 
+test("recent note rows fit the command palette on desktop", async ({ page }) => {
+  const stamp = String(Date.now());
+  const title = `Palette layout ${stamp} with a deliberately long title that must not stretch the palette`;
+  await createNote(page.request, title, "Body", [
+    `long-tag-${stamp}`,
+    `another-tag-${stamp}`,
+  ]);
+
+  await page.goto("/notes");
+  await waitForNotesGrid(page);
+  await page.keyboard.press("Control+k");
+
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await expect(palette).toBeVisible();
+  const option = palette.getByRole("option", { name: new RegExp(`Palette layout ${stamp}`) });
+  await expect(option).toBeVisible();
+
+  const metrics = await option.evaluate((element) => {
+    const paletteElement = element.closest(
+      "[data-command-palette]",
+    ) as HTMLElement | null;
+    const paletteRect = paletteElement?.getBoundingClientRect();
+    const rowRect = element.getBoundingClientRect();
+    const [label, hint] = Array.from(element.children) as HTMLElement[];
+    const labelRect = label.getBoundingClientRect();
+    const hintRect = hint.getBoundingClientRect();
+
+    return {
+      rowInsidePalette: paletteRect
+        ? rowRect.left >= paletteRect.left - 1 &&
+          rowRect.right <= paletteRect.right + 1
+        : false,
+      inline: hintRect.left >= labelRect.right - 1,
+      rowScrollWidth: element.scrollWidth,
+      rowClientWidth: element.clientWidth,
+      paletteScrollWidth: paletteElement?.scrollWidth ?? 0,
+      paletteClientWidth: paletteElement?.clientWidth ?? 0,
+      documentScrollWidth: document.documentElement.scrollWidth,
+      documentClientWidth: document.documentElement.clientWidth,
+    };
+  });
+
+  expect(metrics.rowInsidePalette).toBe(true);
+  expect(metrics.inline).toBe(true);
+  expect(metrics.rowScrollWidth).toBeLessThanOrEqual(metrics.rowClientWidth + 1);
+  expect(metrics.paletteScrollWidth).toBeLessThanOrEqual(
+    metrics.paletteClientWidth + 1,
+  );
+  expect(metrics.documentScrollWidth).toBeLessThanOrEqual(
+    metrics.documentClientWidth + 1,
+  );
+});
+
 test("note templates append to a draft and save with merged tags", async ({
   page,
 }) => {
@@ -205,13 +301,15 @@ test("note templates append to a draft and save with merged tags", async ({
     "work, ideas, project, planning",
   );
 
-  await editor.getByRole("button", { name: "Add note" }).click();
-  await expect(editor).toHaveCount(0);
+  await editor
+    .getByRole("button", { name: /^(Add note|Save changes)$/ })
+    .click();
+  await expect(page.locator("[data-note-detail-panel]")).toHaveCount(0);
 
   await expect
     .poll(async () => {
       const response = await page.request.get("/api/notes", {
-        params: { q: title },
+        params: { q: title, limit: "50" },
       });
       const data = (await response.json()) as {
         notes: Array<{ title: string; tags: string[] }>;

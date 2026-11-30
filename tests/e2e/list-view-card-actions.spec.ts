@@ -184,7 +184,7 @@ test("editing from the card menu closes both the preview and the menu", async ({
   page,
 }) => {
   const title = `List edit handoff ${Date.now()}`;
-  await prepareListNote(page, title);
+  const note = await prepareListNote(page, title);
 
   const card = cardFor(page, title);
   const preview = page.locator("[data-note-preview]");
@@ -198,9 +198,10 @@ test("editing from the card menu closes both the preview and the menu", async ({
   await menu.getByRole("menuitem", { name: "Edit" }).click();
 
   await expect(menu).toHaveCount(0);
-  const drawer = page.getByRole("dialog", { name: "Note editor" });
-  await expect(drawer).toBeVisible();
-  await expect(drawer.getByRole("textbox", { name: "Title" })).toHaveValue(
+  await expect(page).toHaveURL(new RegExp(`/notes/${note.id}/edit$`));
+  const editor = page.getByRole("dialog", { name: "Note editor" });
+  await expect(editor).toBeVisible();
+  await expect(editor.getByRole("textbox", { name: "Title" })).toHaveValue(
     title,
   );
   await expect(preview).toHaveCount(0);

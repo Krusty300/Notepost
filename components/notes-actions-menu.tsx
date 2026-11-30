@@ -22,9 +22,11 @@ import {
   Trash2Icon,
 } from "lucide-react";
 
+import { useOrganizationUI } from "@/components/organization/organization-provider";
 import { Button } from "@/components/ui/button";
 import { ScrollSlider } from "@/components/ui/scroll-slider";
 import { OVERLAY_SELECTOR } from "@/lib/overlay-guards";
+import { followWorkspaceLink } from "@/lib/workspace-navigation";
 import { useAnchoredPosition } from "@/lib/use-anchored-position";
 import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { useFocusTrap } from "@/lib/use-focus-trap";
@@ -46,6 +48,7 @@ export function NotesActionsMenu({
   onSignOut,
   triggerRef: externalTriggerRef,
 }: NotesActionsMenuProps) {
+  const { open: openOrganization } = useOrganizationUI();
   const [open, setOpen] = useState(false);
   const internalTriggerRef = useRef<HTMLButtonElement>(null);
   const triggerRef = externalTriggerRef ?? internalTriggerRef;
@@ -103,24 +106,13 @@ export function NotesActionsMenu({
   }
 
   // Workspace pages share /notes with the intercepted note panel. A full
-  // document navigation keeps routes such as /notes/tags from being mistaken
-  // for a note ID by the panel slot on soft navigation.
+  // document navigation keeps /notes/trash from being mistaken for a note ID.
   function navigateWorkspace(
     event: MouseEvent<HTMLAnchorElement>,
     href: string,
   ) {
     close();
-    if (
-      event.button !== 0 ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    ) {
-      return;
-    }
-    event.preventDefault();
-    window.location.assign(href);
+    followWorkspaceLink(event, href);
   }
 
   return (
@@ -178,25 +170,27 @@ export function NotesActionsMenu({
                 <KeyboardIcon aria-hidden />
                 <span>Shortcuts</span>
               </Button>
-              <Button asChild variant="ghost" size="sm" className="h-11 w-full justify-start px-3 text-sm">
-                <Link
-                  href="/notes/tags"
-                  aria-label="Manage tags"
-                  onClick={(event) => navigateWorkspace(event, "/notes/tags")}
-                >
-                  <TagsIcon aria-hidden />
-                  <span>Manage tags</span>
-                </Link>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-label="Manage tags"
+                className="h-11 w-full justify-start px-3 text-sm"
+                onClick={() => run(() => openOrganization("tags"))}
+              >
+                <TagsIcon aria-hidden />
+                <span>Manage tags</span>
               </Button>
-              <Button asChild variant="ghost" size="sm" className="h-11 w-full justify-start px-3 text-sm">
-                <Link
-                  href="/notes/notebooks"
-                  aria-label="Manage notebooks"
-                  onClick={(event) => navigateWorkspace(event, "/notes/notebooks")}
-                >
-                  <BookOpenIcon aria-hidden />
-                  <span>Manage notebooks</span>
-                </Link>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-label="Manage notebooks"
+                className="h-11 w-full justify-start px-3 text-sm"
+                onClick={() => run(() => openOrganization("notebooks"))}
+              >
+                <BookOpenIcon aria-hidden />
+                <span>Manage notebooks</span>
               </Button>
               <Button asChild variant="ghost" size="sm" className="h-11 w-full justify-start px-3 text-sm">
                 <Link

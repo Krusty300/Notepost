@@ -24,6 +24,8 @@ model User {
   backups       Backup[]
   notebooks     Notebook[]
   tags          Tag[]
+  taskCompletions TaskCompletion[]
+  reminderDeliveries ReminderDelivery[]
 
   @@map("user")
 }
@@ -90,6 +92,8 @@ model Note {
   updatedAt  DateTime       @updatedAt
   share      NoteShare?
   revisions  NoteRevision[]
+  taskCompletions TaskCompletion[]
+  reminderDeliveries ReminderDelivery[]
 
   @@index([userId, deletedAt, updatedAt])
   @@index([userId, deletedAt, pinned(sort: Desc), updatedAt(sort: Desc)])
@@ -187,4 +191,42 @@ model NoteImage {
 
   @@index([userId, createdAt])
   @@map("note_image")
+}
+
+/// One row per task/reminder completion, kept even when a note is reopened.
+model TaskCompletion {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  noteId      String
+  note        Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  completedAt DateTime
+  recurring   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([userId, noteId, completedAt(sort: Desc)])
+  @@index([userId, completedAt(sort: Desc)])
+  @@map("task_completion")
+}
+
+/// Idempotent delivery attempts for scheduled reminders.
+model ReminderDelivery {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  noteId      String
+  note        Note      @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  occurrence  String
+  channel     String
+  status      String    @default("pending")
+  attempts    Int       @default(0)
+  error       String?
+  payload     String?
+  sentAt      DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([userId, noteId, occurrence, channel])
+  @@index([status, createdAt])
+  @@map("reminder_delivery")
 }

@@ -10,6 +10,9 @@ type InterceptedNotePageProps = {
   params: Promise<{ id: string }>;
 };
 
+/** Workspace pages share `/notes/[id]`'s URL shape on soft navigation. */
+const WORKSPACE_ROUTE_IDS = new Set(["new", "notebooks", "tags", "trash"]);
+
 export default async function InterceptedNotePage({
   params,
 }: InterceptedNotePageProps) {
@@ -19,6 +22,8 @@ export default async function InterceptedNotePage({
   }
 
   const { id } = await params;
+  if (WORKSPACE_ROUTE_IDS.has(id)) return null;
+
   const detail = await loadNoteDetail(id, user.id);
 
   return (

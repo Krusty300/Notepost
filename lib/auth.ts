@@ -4,7 +4,7 @@ import { serverEnv } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
 
 export const auth = betterAuth({
-  appName: "Notes",
+  appName: "Notepost",
   database: prismaAdapter(prisma, {
     provider: "postgresql",
   }),

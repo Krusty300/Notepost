@@ -23,7 +23,7 @@ export default async function AuthLayout({
     <div className="relative flex min-h-dvh flex-col overflow-hidden lg:grid lg:grid-cols-2">
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(60%_50%_at_20%_0%,oklch(0.75_0.12_170/0.18),transparent_70%)]"
+        className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(60%_50%_at_20%_0%,var(--hero-glow),transparent_70%)]"
       />
 
       <aside className="pointer-events-none relative z-10 hidden flex-col justify-between gap-8 p-10 lg:flex xl:p-14">
@@ -39,7 +39,7 @@ export default async function AuthLayout({
             </Badge>
             <h1 className="mt-5 text-balance text-4xl font-semibold tracking-tight xl:text-5xl">
               Write, pin, find —{" "}
-              <span className="bg-gradient-to-r from-surface-accent via-teal-300 to-emerald-300 bg-clip-text text-transparent">
+              <span className="bg-gradient-to-r from-surface-accent via-teal-300 to-emerald-300 bg-clip-text text-transparent dark:via-surface-accent/80 dark:to-success">
                 on one surface.
               </span>
             </h1>
@@ -94,7 +94,7 @@ export default async function AuthLayout({
         </main>
 
         <footer className="pb-4 text-center text-xs text-muted-foreground">
-          Private by default · Your notes stay yours · Notes.
+          Private by default · Your notes stay yours · Notepost.
         </footer>
       </div>
     </div>

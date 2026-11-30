@@ -57,6 +57,7 @@ test("board cards fit a 320px phone with compact title and badge rows", async ({
   );
 
   await page.goto("/notes");
+  await page.getByRole("textbox", { name: "Search notes" }).fill(stamp);
   await chooseView(page, "Board");
 
   const card = page.locator("[data-board-card]").filter({ hasText: title });
@@ -93,8 +94,8 @@ test("board cards fit a 320px phone with compact title and badge rows", async ({
     "board select",
   );
   await expectTouchHeight(
-    card.getByRole("combobox", { name: `Status for ${title}` }),
-    "board status",
+    card.getByRole("button", { name: `Edit task properties for ${title}` }),
+    "board inspector toggle",
   );
   await expectTouchHeight(
     footer.getByRole("button", { name: `Move ${title} to next column` }),
