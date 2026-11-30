@@ -346,14 +346,11 @@ export function NoteDetailActionsMenu({
         <Button
           ref={triggerRef}
           type="button"
-          variant="outline"
-          size="sm"
           aria-label="Actions"
           aria-haspopup="dialog"
           aria-expanded={menuOpen}
           aria-controls={menuOpen ? menuId : undefined}
           onClick={() => setMenuOpen((current) => !current)}
-          className="min-h-11 gap-1.5 md:min-h-0"
         >
           <EllipsisIcon aria-hidden />
           Actions

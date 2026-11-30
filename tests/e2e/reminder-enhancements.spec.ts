@@ -85,7 +85,23 @@ test("detail snooze history and recurrence exceptions persist", async ({
   await expect
     .poll(async () => readTags(page.request, note.id))
     .toContain("snooze/1d");
-  await expect(page.locator("[data-snooze-history]")).toContainText("1 day");
+  const history = page.locator("[data-snooze-history]");
+  await expect(history).toContainText("1 day");
+  await expect(
+    page.locator(
+      "aside[aria-label='Note media, snooze history, and contents'] [data-snooze-history]",
+    ),
+  ).toHaveCount(1);
+
+  await history.getByRole("button", { name: "Clear snooze history" }).click();
+  await expect(history).toHaveCount(0);
+  await expect
+    .poll(async () =>
+      (await readTags(page.request, note.id)).some((tag) =>
+        tag.startsWith("snoozed/"),
+      ),
+    )
+    .toBe(false);
 
   await page.locator("[data-detail-skip-occurrence]").click();
   await expect

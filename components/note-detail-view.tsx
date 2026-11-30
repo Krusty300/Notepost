@@ -435,7 +435,9 @@ export function NoteDetailView({
   );
   const editableKind = properties.kind === "note" ? null : properties.kind;
   const toc = useMemo(() => buildNoteToc(current.content), [current.content]);
-  const hasPageRail = imageIds.length > 0 || toc.length > 0;
+  const hasSnoozeHistory = !isReader && !isPanel && properties.snoozeHistory.length > 0;
+  const hasPanelRail = imageIds.length > 0;
+  const hasPageRail = imageIds.length > 0 || toc.length > 0 || hasSnoozeHistory;
   const normalizedFind = findQuery.trim().toLocaleLowerCase();
 
   const activeNotebookName = current.notebookId
@@ -774,6 +776,10 @@ export function NoteDetailView({
     applySnooze("1d");
   }
 
+  function clearSnoozeHistory() {
+    quickPropertyPatch({ snoozeLog: [] });
+  }
+
   function skipNextOccurrence() {
     if (!upcoming) return;
     updateProperties({
@@ -1096,6 +1102,59 @@ export function NoteDetailView({
             </div>
           ))}
         </ScrollSlider>
+      </section>
+    );
+  }
+
+  function renderSnoozeHistory() {
+    if (!hasSnoozeHistory) return null;
+
+    return (
+      <section
+        aria-label="Snooze history"
+        data-snooze-history=""
+        className={cn(
+          "surface-shadow min-w-0 rounded-2xl border bg-card/80 backdrop-blur-sm",
+          isPanel ? "p-3" : "p-4",
+        )}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+            <ClockIcon
+              className="size-4 shrink-0 text-surface-accent"
+              aria-hidden
+            />
+            <span className="truncate">Snooze history</span>
+          </div>
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            aria-label="Clear snooze history"
+            title="Clear snooze history"
+            data-snooze-history-clear=""
+            disabled={busy || propertiesBusy}
+            onClick={clearSnoozeHistory}
+            className="min-h-11 min-w-11 shrink-0 md:min-h-0 md:min-w-0"
+          >
+            <XIcon className="size-4" aria-hidden />
+          </Button>
+        </div>
+        <ul className="mt-2 grid gap-1.5">
+          {properties.snoozeHistory.map((entry, index) => (
+            <li
+              key={`${entry.at}-${index}`}
+              className="min-w-0 rounded-lg border border-border bg-muted/30 px-2 py-1.5 text-[11px] leading-snug"
+            >
+              <span className="block font-medium text-foreground">
+                {snoozeLabel(entry.duration)}
+              </span>
+              <span className="mt-0.5 block break-words text-muted-foreground">
+                {formatTemporalLabel(entry.at)}
+              </span>
+            </li>
+          ))}
+        </ul>
       </section>
     );
   }
@@ -1559,22 +1618,6 @@ export function NoteDetailView({
           </div>
         )}
 
-        {!isReader && properties.snoozeHistory.length > 0 && (
-          <div
-            data-snooze-history=""
-            className="mt-3 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground"
-          >
-            <p className="font-medium text-foreground">Snooze history</p>
-            <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
-              {properties.snoozeHistory.map((entry, index) => (
-                <li key={`${entry.at}-${index}`}>
-                  {snoozeLabel(entry.duration)} · {formatTemporalLabel(entry.at)}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
         {!isReader && properties.recurrence && upcoming && (
           <div
             data-recurrence-exceptions=""
@@ -1822,11 +1865,11 @@ export function NoteDetailView({
           data-note-detail-content=""
           className={cn(
             "grid min-w-0 gap-4",
-            imageIds.length > 0 && "sm:grid-cols-[minmax(0,1fr)_7.5rem]",
+            hasPanelRail && "sm:grid-cols-[minmax(0,1fr)_7.5rem]",
           )}
         >
           <div className="min-w-0">{content}</div>
-          {imageIds.length > 0 && (
+          {hasPanelRail && (
             <aside aria-label="Note media" className="min-w-0">
               <div className="sm:sticky sm:top-[4.75rem]">
                 {renderNoteImages(true)}
@@ -1834,10 +1877,7 @@ export function NoteDetailView({
             </aside>
           )}
           <div
-            className={cn(
-              "min-w-0",
-              imageIds.length > 0 && "sm:col-span-2",
-            )}
+            className={cn("min-w-0", hasPanelRail && "sm:col-span-2")}
           >
             {detailExtras}
           </div>
@@ -1928,9 +1968,13 @@ export function NoteDetailView({
             </div>
 
             {hasPageRail && (
-              <aside aria-label="Note media and contents" className="min-w-0">
+              <aside
+                aria-label="Note media, snooze history, and contents"
+                className="min-w-0"
+              >
                 <div className="grid gap-4 lg:sticky lg:top-6">
                   {renderNoteImages(false)}
+                  {renderSnoozeHistory()}
                   {toc.length > 0 &&
                     renderToc(
                       "hidden max-h-[70vh] lg:block",

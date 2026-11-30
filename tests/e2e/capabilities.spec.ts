@@ -124,7 +124,10 @@ test("organize drawer renames and merges tags with revision snapshots", async ({
 });
 
 test("tag color picker works in the create and edit forms", async ({ page }) => {
-  const name = `color-${Date.now()}`;
+  const stamp = Date.now();
+  const name = `color-${stamp}`;
+  await createNote(page.request, `Color seed ${stamp}`, "Body");
+
   await page.goto("/notes");
   await waitForNotesGrid(page);
 
